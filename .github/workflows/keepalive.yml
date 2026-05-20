@@ -1,0 +1,13 @@
+name: Keepalive — ping /health every 14min (Profile B)
+
+on:
+  schedule:
+    - cron: '*/14 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl --fail-with-body --max-time 90 "${{ secrets.API_URL }}/health" || true
