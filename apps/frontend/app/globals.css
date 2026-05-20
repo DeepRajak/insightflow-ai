@@ -1,0 +1,157 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* ─────────────────────────────────────────────────────────────
+     EDITORIAL PALETTE — paper & ink with a single vermillion mark.
+     Light is the canonical mode; dark inverts respectfully.
+     ───────────────────────────────────────────────────────────── */
+  :root {
+    --background: 38 30% 96%;       /* #FAF7F2 paper */
+    --foreground: 0 0% 4%;          /* #0A0A0A ink */
+    --card: 38 33% 98%;             /* #FFFEFB warm white */
+    --card-foreground: 0 0% 4%;
+    --popover: 38 33% 99%;
+    --popover-foreground: 0 0% 4%;
+    --primary: 11 75% 47%;          /* #D2391E vermillion */
+    --primary-foreground: 38 30% 96%;
+    --secondary: 38 25% 92%;        /* darker paper */
+    --secondary-foreground: 0 0% 4%;
+    --muted: 38 25% 92%;
+    --muted-foreground: 35 10% 38%;
+    --accent: 11 75% 47%;
+    --accent-foreground: 38 30% 96%;
+    --destructive: 0 70% 50%;
+    --destructive-foreground: 38 30% 96%;
+    --border: 0 0% 10%;             /* INK borders */
+    --input: 0 0% 82%;
+    --ring: 11 75% 47%;
+    --radius: 0.125rem;             /* almost-sharp corners */
+  }
+
+  .dark {
+    --background: 30 8% 6%;         /* deep paper */
+    --foreground: 38 30% 96%;
+    --card: 30 8% 9%;
+    --card-foreground: 38 30% 96%;
+    --popover: 30 8% 9%;
+    --popover-foreground: 38 30% 96%;
+    --primary: 11 80% 58%;
+    --primary-foreground: 30 8% 6%;
+    --secondary: 30 6% 14%;
+    --secondary-foreground: 38 30% 96%;
+    --muted: 30 6% 14%;
+    --muted-foreground: 38 12% 70%;
+    --accent: 11 80% 58%;
+    --accent-foreground: 30 8% 6%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 38 30% 96%;
+    --border: 38 12% 75%;           /* cream borders on dark */
+    --input: 38 12% 25%;
+    --ring: 11 80% 58%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    /* Prevent layout shift from scrollbar */
+    overflow-y: scroll;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: "ss01" 1, "cv11" 1;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  ::selection {
+    background: hsl(var(--primary));
+    color: hsl(var(--primary-foreground));
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   EDITORIAL UTILITIES
+   ───────────────────────────────────────────────────────────── */
+@layer components {
+  /* Subtle paper grain — applied via .grain class or pseudo */
+  .grain::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.55;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* Drop cap for editorial body copy */
+  .dropcap::first-letter {
+    font-family: var(--font-fraunces), serif;
+    font-weight: 600;
+    font-size: 4.2em;
+    line-height: 0.85;
+    float: left;
+    margin: 0.05em 0.1em 0 -0.05em;
+    color: hsl(var(--primary));
+    font-variation-settings: "opsz" 144, "SOFT" 0;
+  }
+
+  /* Eyebrow — ALL CAPS section label */
+  .eyebrow {
+    @apply font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute;
+  }
+  .dark .eyebrow {
+    @apply text-muted-foreground;
+  }
+
+  /* Numeric tabular helper */
+  .tabular {
+    font-feature-settings: "tnum" 1, "lnum" 1;
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  /* Editorial rule lines */
+  .rule {
+    @apply border-t border-ink;
+  }
+  .dark .rule {
+    @apply border-foreground/80;
+  }
+
+  /* Underlined link with hand-set offset */
+  .link {
+    @apply underline decoration-from-font underline-offset-[6px] decoration-[1.5px] decoration-ink/40 transition-colors hover:decoration-primary;
+  }
+  .dark .link {
+    @apply decoration-foreground/40;
+  }
+}
+
+/* Scrollbar — subtle paper rail */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border) / 0.3);
+  border-radius: 0;
+}
+::-webkit-scrollbar-thumb:hover { background: hsl(var(--border) / 0.5); }
+
+/* Disable Lenis-induced layout while still smoothing wheel */
+html.lenis, html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+.lenis.lenis-stopped {
+  overflow: hidden;
+}

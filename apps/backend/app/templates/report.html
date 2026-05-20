@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ report.name }}</title>
+  <style>
+    /* ─── Editorial PDF stylesheet ─── */
+    @page {
+      size: A4;
+      margin: 22mm 18mm 22mm 18mm;
+      @bottom-center {
+        content: counter(page) " · " counter(pages);
+        font-family: 'Helvetica', sans-serif;
+        font-size: 8pt;
+        color: #605A4D;
+      }
+      @bottom-right {
+        content: "InsightFlow";
+        font-family: 'Helvetica', sans-serif;
+        font-size: 8pt;
+        color: #605A4D;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      font-family: 'Georgia', 'Times New Roman', serif;
+      color: #0A0A0A;
+      background: #FAF7F2;
+      line-height: 1.55;
+    }
+    body { margin: 0; padding: 0; font-size: 10.5pt; }
+
+    .eyebrow {
+      font-family: 'Helvetica', sans-serif;
+      font-size: 8pt;
+      text-transform: uppercase;
+      letter-spacing: 2.2px;
+      color: #605A4D;
+    }
+
+    /* ─── Cover ─── */
+    .cover {
+      page-break-after: always;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .cover-header {
+      border-bottom: 2px solid #0A0A0A;
+      padding-bottom: 10px;
+    }
+    .cover-folio {
+      display: flex;
+      justify-content: space-between;
+      font-family: 'Helvetica', sans-serif;
+      font-size: 9pt;
+      color: #605A4D;
+      letter-spacing: 1.6px;
+      text-transform: uppercase;
+    }
+    .cover-title {
+      font-size: 56pt;
+      font-weight: 300;
+      line-height: 0.95;
+      letter-spacing: -2px;
+      margin: 60px 0 20px;
+    }
+    .cover-title em {
+      color: #D2391E;
+      font-style: italic;
+    }
+    .cover-subtitle {
+      font-style: italic;
+      font-size: 16pt;
+      color: #605A4D;
+      max-width: 80%;
+    }
+    .cover-meta {
+      border-top: 1px solid #0A0A0A;
+      padding-top: 12px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .cover-meta dt {
+      font-family: 'Helvetica', sans-serif;
+      font-size: 8pt;
+      text-transform: uppercase;
+      letter-spacing: 1.6px;
+      color: #605A4D;
+      margin: 0;
+    }
+    .cover-meta dd {
+      margin: 4px 0 0;
+      font-size: 11pt;
+      font-family: 'Courier', monospace;
+    }
+
+    /* ─── Section heading ─── */
+    section { margin-top: 36px; }
+    h2.section-title {
+      font-size: 26pt;
+      font-weight: 300;
+      font-style: italic;
+      letter-spacing: -1px;
+      margin: 0 0 14px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #0A0A0A;
+    }
+    h2.section-title .num {
+      color: #D2391E;
+      font-style: normal;
+      margin-right: 8px;
+    }
+
+    /* ─── KPI grid ─── */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0;
+      border: 1px solid #0A0A0A;
+    }
+    .kpi {
+      padding: 14px;
+      border-right: 1px solid #0A0A0A;
+    }
+    .kpi:last-child { border-right: 0; }
+    .kpi .label {
+      font-family: 'Helvetica', sans-serif;
+      font-size: 8pt;
+      text-transform: uppercase;
+      letter-spacing: 1.6px;
+      color: #605A4D;
+    }
+    .kpi .value {
+      font-size: 22pt;
+      font-weight: 300;
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi .unit {
+      font-family: 'Helvetica', sans-serif;
+      font-size: 9pt;
+      color: #605A4D;
+      margin-left: 4px;
+    }
+
+    /* ─── Summary paragraph ─── */
+    .summary {
+      font-size: 12pt;
+      line-height: 1.7;
+      padding: 10px 0;
+    }
+    .summary::first-letter {
+      font-size: 42pt;
+      font-weight: 600;
+      color: #D2391E;
+      float: left;
+      line-height: 0.85;
+      margin: 5px 8px 0 0;
+    }
+
+    /* ─── Insights list ─── */
+    .insight {
+      border-left: 2px solid #D2391E;
+      padding: 8px 12px;
+      margin: 8px 0;
+      background: #F2EFE9;
+    }
+    .insight.severity-warning { border-left-color: #D2391E; }
+    .insight.severity-critical { border-left-color: #A82C18; }
+    .insight.severity-info { border-left-color: #1F4D3A; }
+    .insight .meta {
+      font-family: 'Helvetica', sans-serif;
+      font-size: 8pt;
+      text-transform: uppercase;
+      letter-spacing: 1.6px;
+      color: #605A4D;
+    }
+    .insight .narrative {
+      font-size: 11pt;
+      margin: 4px 0 0;
+      line-height: 1.5;
+    }
+
+    /* ─── Data preview table ─── */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 9pt;
+      font-family: 'Courier', monospace;
+    }
+    th, td {
+      border-bottom: 1px solid #ddd;
+      padding: 5px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #F2EFE9;
+      font-family: 'Helvetica', sans-serif;
+      font-size: 8pt;
+      text-transform: uppercase;
+      letter-spacing: 1.4px;
+      color: #605A4D;
+    }
+    tr:nth-child(even) td { background: rgba(0,0,0,0.02); }
+    .num-cell { text-align: right; }
+
+    /* ─── Footer note ─── */
+    .footnote {
+      margin-top: 24px;
+      padding-top: 8px;
+      border-top: 1px solid #ccc;
+      font-family: 'Helvetica', sans-serif;
+      font-size: 8pt;
+      color: #605A4D;
+      letter-spacing: 1.4px;
+      text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ─── COVER ─── -->
+<div class="cover">
+  <header class="cover-header">
+    <div class="cover-folio">
+      <span>Vol. I · Nº 01</span>
+      <span>InsightFlow AI</span>
+      <span>{{ generated_at }}</span>
+    </div>
+    <h1 class="cover-title">
+      {{ report.name }}
+    </h1>
+    <p class="cover-subtitle">
+      A data report composed by InsightFlow on {{ generated_at }}, drawing from
+      <em>{{ dataset_name }}</em>.
+    </p>
+  </header>
+
+  <dl class="cover-meta">
+    <div>
+      <dt>Author</dt>
+      <dd>{{ user_name }}</dd>
+    </div>
+    <div>
+      <dt>Source</dt>
+      <dd>{{ dataset_source }}</dd>
+    </div>
+    <div>
+      <dt>Volume</dt>
+      <dd>{{ row_count }} rows · {{ col_count }} cols</dd>
+    </div>
+  </dl>
+</div>
+
+<!-- ─── EXECUTIVE SUMMARY ─── -->
+{% if options.include_summary and summary %}
+<section>
+  <h2 class="section-title"><span class="num">I.</span>Executive summary</h2>
+  <p class="summary">{{ summary }}</p>
+</section>
+{% endif %}
+
+<!-- ─── KPIs ─── -->
+{% if options.include_kpis and kpis %}
+<section>
+  <h2 class="section-title"><span class="num">II.</span>Key indicators</h2>
+  <div class="kpi-grid">
+    {% for kpi in kpis[:8] %}
+    <div class="kpi">
+      <div class="label">{{ kpi.label }}</div>
+      <div class="value">
+        {{ kpi.value }}{% if kpi.unit %}<span class="unit">{{ kpi.unit }}</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<!-- ─── INSIGHTS ─── -->
+{% if options.include_insights and insights %}
+<section>
+  <h2 class="section-title"><span class="num">III.</span>Recent insights</h2>
+  {% for ins in insights[:10] %}
+  <div class="insight severity-{{ ins.severity }}">
+    <div class="meta">{{ ins.severity }} · {{ ins.kind }} · {{ ins.created_at_display }}</div>
+    <p class="narrative">{{ ins.narrative }}</p>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<!-- ─── DATA PREVIEW ─── -->
+{% if options.include_preview and preview_rows %}
+<section>
+  <h2 class="section-title"><span class="num">IV.</span>Data preview</h2>
+  <table>
+    <thead>
+      <tr>
+        {% for col in preview_columns %}
+        <th>{{ col }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in preview_rows[:20] %}
+      <tr>
+        {% for cell in row %}
+        <td class="{% if cell is number %}num-cell{% endif %}">{{ cell }}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="footnote">Showing first {{ preview_rows[:20]|length }} of {{ row_count }} rows.</p>
+</section>
+{% endif %}
+
+<p class="footnote">
+  Composed by InsightFlow AI on {{ generated_at }}. Powered by Google Gemini.
+</p>
+
+</body>
+</html>
