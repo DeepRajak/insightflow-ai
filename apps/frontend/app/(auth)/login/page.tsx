@@ -58,10 +58,10 @@ export default function LoginPage() {
           </div>
 
           <blockquote className="prose-lede relative text-foreground/75">
-            <span className="text-vermillion">"</span>
+            <span className="text-vermillion">&ldquo;</span>
             The insight you didn&apos;t know was sitting in your data —
             it&apos;s still there. Just go and pull it.
-            <span className="text-vermillion">"</span>
+            <span className="text-vermillion">&rdquo;</span>
             <footer className="mt-4 font-mono text-[10px] not-italic uppercase tracking-[0.18em] text-muted-foreground">
               — From the Editor
             </footer>

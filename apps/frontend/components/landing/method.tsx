@@ -38,7 +38,7 @@ export function MethodSection() {
           <span className="eyebrow md:col-span-2">Sect. 02 — Method</span>
           <h2 className="font-serif text-4xl font-light leading-[1.05] tracking-tighter text-foreground sm:text-5xl md:col-span-10">
             Three movements,{" "}
-            <span className="italic text-vermillion">from raw file to a decision you'd defend in a room.</span>
+            <span className="italic text-vermillion">from raw file to a decision you&apos;d defend in a room.</span>
           </h2>
         </div>
 
