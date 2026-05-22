@@ -94,8 +94,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <div className="container flex h-16 items-center justify-between gap-6">
           <Link
             href="/datasets"
-            className="flex items-center gap-2 font-serif text-3xl font-light tracking-tightest"
-            style={{ fontVariationSettings: '"opsz" 144' }}
+            className="heading-display flex items-center gap-2 text-3xl tracking-tightest"
           >
             <span className="grid h-7 w-7 place-items-center bg-vermillion text-paper-card">
               <Sparkles className="h-4 w-4" />
@@ -129,7 +128,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             {/* Insights bell with badge */}
             <button
               onClick={toggleInsightsDrawer}
-              className="relative grid h-9 w-9 place-items-center border border-foreground/20 transition-colors hover:border-vermillion hover:text-vermillion"
+              className="relative grid h-10 w-10 place-items-center border border-foreground/20 transition-colors hover:border-vermillion hover:text-vermillion"
               aria-label="Insights"
             >
               <Bell className="h-4 w-4" />
@@ -174,7 +173,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             {/* Mobile menu trigger */}
             <button
               onClick={() => setMobileOpen((v) => !v)}
-              className="grid h-9 w-9 place-items-center border border-foreground/20 lg:hidden"
+              className="grid h-10 w-10 place-items-center border border-foreground/20 lg:hidden"
               aria-label="Menu"
             >
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}

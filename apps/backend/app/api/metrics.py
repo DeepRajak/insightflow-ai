@@ -4,7 +4,6 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
@@ -112,19 +111,12 @@ async def autogenerate(
     return [MetricResponse.model_validate(m) for m in metrics]
 
 
-@router.get(
-    "/sources/{dataset_id}/metrics/yaml",
-    response_class=PlainTextResponse,
-    responses={200: {"content": {"text/yaml": {}}}},
-)
+@router.get("/sources/{dataset_id}/metrics/yaml")
 async def export_yaml(
     dataset_id: uuid.UUID,
     workspace: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
-):
+) -> dict:
     await _ensure_dataset(db, dataset_id, workspace)
     metrics = await metrics_service.list_metrics(db, dataset_id)
-    return PlainTextResponse(
-        metrics_service.metrics_to_yaml(metrics),
-        media_type="text/yaml",
-    )
+    return {"yaml": metrics_service.metrics_to_yaml(metrics)}

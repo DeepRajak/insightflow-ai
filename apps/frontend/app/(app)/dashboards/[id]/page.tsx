@@ -23,6 +23,7 @@ import {
   genId,
   type Widget,
 } from '@/components/dashboard'
+import { DeleteDialog } from '@/components/shared/delete-dialog'
 import {
   useDashboard,
   useDeleteDashboard,
@@ -47,8 +48,8 @@ export default function DashboardBuilderPage({
   const [name, setName] = useState('')
   const [editingName, setEditingName] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
 
-  // Hydrate from server once data lands
   useEffect(() => {
     if (data) {
       const hydrated = (data.widgets ?? []).map((w, i) => ({
@@ -114,7 +115,6 @@ export default function DashboardBuilderPage({
 
   async function save() {
     try {
-      // Strip server-hydrated fields before sending — backend re-hydrates on GET
       const layout = widgets.map(({ id: wid, type, size, ...rest }) => {
         if (type === 'chart') {
           const c = rest as Record<string, unknown>
@@ -171,7 +171,7 @@ export default function DashboardBuilderPage({
 
       {/* Title bar */}
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-foreground/20 pb-4">
-        <div className="flex-1 min-w-0">
+        <div className="min-w-0 flex-1">
           <span className="eyebrow">Composition · {totalWidgets} widgets</span>
           {editingName ? (
             <input
@@ -182,14 +182,17 @@ export default function DashboardBuilderPage({
               }}
               onBlur={() => setEditingName(false)}
               autoFocus
+              aria-label="Dashboard name"
               className="mt-2 block w-full max-w-3xl border-0 border-b-2 border-vermillion bg-transparent px-0 font-serif text-4xl font-light italic leading-tight tracking-tightest focus:outline-none focus:ring-0 sm:text-5xl"
-              style={{ fontVariationSettings: '"opsz" 144' }}
             />
           ) : (
             <h1
               onClick={() => setEditingName(true)}
-              className="mt-2 inline-flex cursor-text items-center gap-3 font-serif text-4xl font-light leading-tight tracking-tightest sm:text-5xl"
-              style={{ fontVariationSettings: '"opsz" 144' }}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => e.key === 'Enter' && setEditingName(true)}
+              aria-label={`Dashboard name: ${name}. Click to edit.`}
+              className="heading-display mt-2 inline-flex cursor-text items-center gap-3 text-4xl leading-section sm:text-5xl"
             >
               {name}
               <Pencil className="h-4 w-4 text-muted-foreground" />
@@ -200,10 +203,11 @@ export default function DashboardBuilderPage({
         {/* Action bar */}
         <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
             onClick={handleShare}
             disabled={share.isPending}
-            className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] hover:border-foreground"
-            title="Toggle public sharing"
+            className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:border-foreground disabled:opacity-50"
+            aria-label={data.is_public ? 'Disable public sharing' : 'Enable public sharing'}
           >
             {data.is_public ? (
               <>
@@ -218,8 +222,9 @@ export default function DashboardBuilderPage({
 
           {data.is_public && data.public_slug && (
             <button
+              type="button"
               onClick={copyLink}
-              className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] hover:border-foreground"
+              className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:border-foreground"
             >
               <Copy className="h-3 w-3" />
               Copy /d/{data.public_slug}
@@ -227,23 +232,16 @@ export default function DashboardBuilderPage({
           )}
 
           <button
-            onClick={() => {
-              if (confirm(`Delete dashboard “${data.name}”?`)) {
-                remove.mutate(id, {
-                  onSuccess: () => {
-                    toast.success('Deleted')
-                    router.push('/dashboards')
-                  },
-                })
-              }
-            }}
-            className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] hover:border-vermillion hover:text-vermillion"
+            type="button"
+            onClick={() => setShowDeleteDialog(true)}
+            className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:border-destructive hover:text-destructive"
           >
             <Trash2 className="h-3 w-3" />
             Delete
           </button>
 
           <button
+            type="button"
             onClick={save}
             disabled={!dirty || update.isPending}
             className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-background transition-colors hover:bg-vermillion hover:border-vermillion disabled:opacity-40"
@@ -275,6 +273,26 @@ export default function DashboardBuilderPage({
         />
         <DashboardCanvas widgets={widgets} onChange={handleChange} editable />
       </motion.div>
+
+      <DeleteDialog
+        open={showDeleteDialog}
+        onClose={() => setShowDeleteDialog(false)}
+        pending={remove.isPending}
+        title={`Delete "${data.name}"?`}
+        description="This dashboard and all its widgets will be permanently removed."
+        onConfirm={() => {
+          remove.mutate(id, {
+            onSuccess: () => {
+              toast.success('Deleted')
+              router.push('/dashboards')
+            },
+            onError: (e) => {
+              toast.error(e instanceof ApiError ? e.message : 'Delete failed')
+              setShowDeleteDialog(false)
+            },
+          })
+        }}
+      />
     </div>
   )
 }

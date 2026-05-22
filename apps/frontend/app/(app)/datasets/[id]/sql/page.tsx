@@ -96,8 +96,7 @@ export default function SqlEditorPage({ params }: { params: Promise<{ id: string
       <header className="border-b border-foreground/20 pb-4">
         <span className="eyebrow">Workshop · SQL editor</span>
         <h1
-          className="mt-2 font-serif text-4xl font-light leading-tight tracking-tightest sm:text-5xl"
-          style={{ fontVariationSettings: '"opsz" 144' }}
+          className="heading-display mt-2 text-4xl leading-tight tracking-tightest sm:text-5xl"
         >
           Write SQL on{' '}
           <span className="italic text-vermillion">{dataset?.name ?? '…'}</span>

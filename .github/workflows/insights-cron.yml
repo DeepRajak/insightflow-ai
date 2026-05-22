@@ -33,12 +33,15 @@ jobs:
           SECRET: ${{ secrets.CRON_HMAC_SECRET }}
           CADENCE: ${{ steps.cadence.outputs.value }}
         run: |
-          SIG=$(echo -n "$CADENCE" | openssl dgst -sha256 -hmac "$SECRET" -hex | awk '{print $2}')
+          TS=$(date +%s)
+          SIG=$(echo -n "${CADENCE}:${TS}" | openssl dgst -sha256 -hmac "$SECRET" -hex | awk '{print $2}')
           echo "::add-mask::$SIG"
           echo "sig=$SIG" >> $GITHUB_OUTPUT
+          echo "ts=$TS" >> $GITHUB_OUTPUT
       - name: POST to backend
         run: |
           curl --fail-with-body -X POST \
             "${{ secrets.API_URL }}/api/internal/cron/insights/${{ steps.cadence.outputs.value }}" \
             -H "X-Cron-Signature: ${{ steps.hmac.outputs.sig }}" \
+            -H "X-Cron-Timestamp: ${{ steps.hmac.outputs.ts }}" \
             -H "Content-Length: 0"

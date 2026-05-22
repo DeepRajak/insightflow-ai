@@ -39,10 +39,7 @@ export default function PublicDashboardPage({
     return (
       <div className="container py-16 text-center">
         <span className="eyebrow">404</span>
-        <h1
-          className="mt-2 font-serif text-5xl font-light italic"
-          style={{ fontVariationSettings: '"opsz" 144' }}
-        >
+        <h1 className="heading-section mt-2 text-5xl leading-heading">
           Dashboard not found
         </h1>
         <p className="mt-3 font-serif text-base italic text-muted-foreground">
@@ -73,8 +70,7 @@ export default function PublicDashboardPage({
           <div className="flex items-center justify-between">
             <Link
               href="/"
-              className="flex items-center gap-2 font-serif text-xl font-light tracking-tightest"
-              style={{ fontVariationSettings: '"opsz" 144' }}
+              className="heading-display flex items-center gap-2 text-xl"
             >
               <span className="grid h-6 w-6 place-items-center bg-vermillion text-paper-card">
                 <Sparkles className="h-3 w-3" />
@@ -90,10 +86,7 @@ export default function PublicDashboardPage({
             transition={{ duration: 0.4 }}
             className="mt-6"
           >
-            <h1
-              className="font-serif text-5xl font-light leading-[0.95] tracking-tightest sm:text-6xl"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
+            <h1 className="heading-display text-5xl leading-heading sm:text-6xl">
               {data.name}
             </h1>
             <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">

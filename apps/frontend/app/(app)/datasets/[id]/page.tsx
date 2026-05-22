@@ -70,10 +70,7 @@ export default function DatasetDetailPage({ params }: { params: Promise<{ id: st
           <span className="eyebrow">
             Dossier · {data.source_type} · {relativeTime(data.created_at)}
           </span>
-          <h1
-            className="mt-3 font-serif text-5xl font-light leading-[0.95] tracking-tightest sm:text-6xl"
-            style={{ fontVariationSettings: '"opsz" 144' }}
-          >
+          <h1 className="heading-display mt-3 text-5xl leading-heading sm:text-6xl">
             {data.name}
           </h1>
 
@@ -165,8 +162,7 @@ export default function DatasetDetailPage({ params }: { params: Promise<{ id: st
                   <div key={i} className="bg-paper-card p-5">
                     <span className="eyebrow block">{k.label}</span>
                     <div
-                      className="mt-2 font-serif text-3xl font-light tabular leading-none"
-                      style={{ fontVariationSettings: '"opsz" 144' }}
+                      className="heading-display mt-2 text-3xl tabular leading-none"
                     >
                       {typeof k.value === 'number' ? formatNumber(k.value) : k.value}
                       {k.unit && (
@@ -189,7 +185,7 @@ export default function DatasetDetailPage({ params }: { params: Promise<{ id: st
                 <div className="absolute left-0 top-0 grid h-7 w-7 -translate-y-1/2 place-items-center bg-paper-card font-serif text-base italic text-vermillion">
                   ¶
                 </div>
-                <p className="dropcap font-serif text-xl leading-relaxed">{data.ai_summary}</p>
+                <p className="dropcap prose-editorial">{data.ai_summary}</p>
                 <footer className="mt-4 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
                   <Sparkles className="h-3 w-3 text-vermillion" />
                   Composed by Gemini 2.5 Flash
@@ -276,10 +272,7 @@ function SectionHeader({ eyebrow, title }: { eyebrow: string; title: string }) {
   return (
     <header className="mb-4 border-b border-foreground/20 pb-2">
       <span className="eyebrow block">{eyebrow}</span>
-      <h2
-        className="mt-1 font-serif text-3xl font-light italic leading-tight tracking-tightest"
-        style={{ fontVariationSettings: '"opsz" 144' }}
-      >
+      <h2 className="heading-section mt-1 text-3xl leading-section">
         {title}
       </h2>
     </header>

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { DeleteDialog } from '@/components/shared/delete-dialog'
 import { useDatasets } from '@/hooks/use-datasets'
 import { useReports, useCreateReport, useDeleteReport } from '@/hooks/use-reports'
 import { api, ApiError } from '@/lib/api'
@@ -44,6 +45,7 @@ export default function ReportsPage() {
   const remove = useDeleteReport()
 
   const [showForm, setShowForm] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [form, setForm] = useState({
     name: '',
     dataset_id: '',
@@ -87,6 +89,7 @@ export default function ReportsPage() {
   }
 
   const datasetsReady = (datasets ?? []).filter((d) => d.eda_status === 'done')
+  const deletingReport = reports?.find((r) => r.id === deletingId)
 
   return (
     <div className="space-y-10">
@@ -95,18 +98,16 @@ export default function ReportsPage() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="eyebrow">Volume I · Section III</span>
-            <h1
-              className="mt-2 font-serif text-5xl font-light leading-[0.95] tracking-tightest sm:text-6xl"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
+            <h1 className="heading-display mt-2 text-5xl leading-heading sm:text-6xl">
               The <span className="italic text-vermillion">Reports</span>
             </h1>
-            <p className="mt-3 max-w-xl font-serif text-base italic leading-relaxed text-muted-foreground">
+            <p className="prose-lede mt-3 text-muted-foreground">
               Composed PDFs — executive summary, KPI table, insights, and data preview, ready for
               the boardroom or the inbox.
             </p>
           </div>
           <button
+            type="button"
             onClick={() => setShowForm((v) => !v)}
             className="inline-flex items-center gap-2 border border-foreground bg-foreground px-5 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-background transition-colors hover:bg-vermillion hover:border-vermillion"
           >
@@ -183,15 +184,17 @@ export default function ReportsPage() {
 
           <div className="mt-6 flex justify-end gap-2">
             <button
+              type="button"
               onClick={() => setShowForm(false)}
-              className="border border-foreground/20 bg-transparent px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] hover:bg-paper-card"
+              className="border border-foreground/20 bg-transparent px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:bg-paper-card"
             >
               Cancel
             </button>
             <button
+              type="button"
               onClick={submit}
               disabled={create.isPending}
-              className="inline-flex items-center gap-2 border border-foreground bg-foreground px-5 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-background hover:bg-vermillion hover:border-vermillion disabled:opacity-40"
+              className="inline-flex items-center gap-2 border border-foreground bg-foreground px-5 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-background transition-colors hover:bg-vermillion hover:border-vermillion disabled:opacity-40"
             >
               {create.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
               Generate report
@@ -212,12 +215,11 @@ export default function ReportsPage() {
           <div className="grain pointer-events-none absolute inset-0 opacity-30" />
           <FileText className="mx-auto h-10 w-10 text-foreground/30" />
           <h2
-            className="mt-4 font-serif text-3xl font-light italic"
-            style={{ fontVariationSettings: '"opsz" 144' }}
+            className="heading-section mt-4 text-3xl"
           >
             No reports yet
           </h2>
-          <p className="mx-auto mt-2 max-w-md font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+          <p className="mx-auto mt-2 max-w-md font-serif text-sm italic text-muted-foreground">
             Compose your first report above.
           </p>
         </div>
@@ -233,24 +235,30 @@ export default function ReportsPage() {
               >
                 <span
                   className="hidden w-12 shrink-0 font-serif text-2xl italic text-vermillion/60 sm:block"
-                  style={{ fontVariationSettings: '"opsz" 144' }}
                 >
                   {String(i + 1).padStart(2, '0')}
                 </span>
 
                 <div className="min-w-0 flex-1">
                   <h3
-                    className="truncate font-serif text-xl font-light leading-tight tracking-tightest"
-                    style={{ fontVariationSettings: '"opsz" 144' }}
+                    className="heading-display truncate text-xl leading-tight tracking-tightest"
                   >
                     {r.name}
                   </h3>
                   <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
                     {relativeTime(r.created_at)}
                     {r.completed_at && r.status === 'done' && (
-                      <span> · rendered in {(new Date(r.completed_at).getTime() - new Date(r.created_at).getTime()) / 1000}s</span>
+                      <span>
+                        {' '}
+                        · rendered in{' '}
+                        {(new Date(r.completed_at).getTime() - new Date(r.created_at).getTime()) /
+                          1000}
+                        s
+                      </span>
                     )}
-                    {r.error && <span className="ml-2 text-destructive">· {r.error.slice(0, 60)}</span>}
+                    {r.error && (
+                      <span className="ml-2 text-destructive">· {r.error.slice(0, 60)}</span>
+                    )}
                   </p>
                 </div>
 
@@ -264,24 +272,19 @@ export default function ReportsPage() {
                 <div className="flex items-center gap-2">
                   {r.status === 'done' && (
                     <button
+                      type="button"
                       onClick={() => download(r.id)}
-                      className="inline-flex items-center gap-1.5 border border-vermillion px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-vermillion hover:bg-vermillion hover:text-paper-card"
+                      className="inline-flex items-center gap-1.5 border border-vermillion px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-vermillion transition-colors hover:bg-vermillion hover:text-paper-card"
                     >
                       <Download className="h-3 w-3" />
                       Download
                     </button>
                   )}
                   <button
-                    onClick={() => {
-                      if (confirm(`Delete report "${r.name}"?`)) {
-                        remove.mutate(r.id, {
-                          onSuccess: () => toast.success('Deleted'),
-                          onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Delete failed'),
-                        })
-                      }
-                    }}
-                    className="grid h-7 w-7 place-items-center border border-foreground/20 text-muted-foreground hover:border-vermillion hover:bg-vermillion hover:text-paper-card"
-                    title="Delete"
+                    type="button"
+                    onClick={() => setDeletingId(r.id)}
+                    aria-label={`Delete report ${r.name}`}
+                    className="grid h-8 w-8 place-items-center border border-foreground/20 text-muted-foreground transition-colors hover:border-destructive hover:bg-destructive hover:text-white"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -291,6 +294,27 @@ export default function ReportsPage() {
           })}
         </ol>
       )}
+
+      <DeleteDialog
+        open={deletingId !== null}
+        onClose={() => setDeletingId(null)}
+        pending={remove.isPending}
+        title={`Delete "${deletingReport?.name ?? 'this report'}"?`}
+        description="The generated PDF and all report data will be permanently removed."
+        onConfirm={() => {
+          if (!deletingId) return
+          remove.mutate(deletingId, {
+            onSuccess: () => {
+              toast.success('Deleted')
+              setDeletingId(null)
+            },
+            onError: (e) => {
+              toast.error(e instanceof ApiError ? e.message : 'Delete failed')
+              setDeletingId(null)
+            },
+          })
+        }}
+      />
     </div>
   )
 }

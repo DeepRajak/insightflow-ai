@@ -17,7 +17,13 @@ def _build_registry() -> dict[str, BaseLLMProvider]:
         "gemini-flash": GeminiProvider("flash"),
         "gemini-pro": GeminiProvider("pro"),
     }
-    # Profile A — Claude provider would register here when ANTHROPIC_API_KEY set
+    if settings.ANTHROPIC_API_KEY:
+        try:
+            from app.services.ai.claude_provider import ClaudeProvider
+            registry["claude"] = ClaudeProvider()
+            logger.info("ClaudeProvider registered (model: claude-sonnet-4-6)")
+        except Exception as exc:
+            logger.warning("ClaudeProvider init failed — Claude unavailable: %s", exc)
     return registry
 
 
