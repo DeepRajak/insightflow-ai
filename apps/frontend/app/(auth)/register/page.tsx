@@ -31,7 +31,7 @@ export default function RegisterPage() {
     try {
       const tokens = await api.auth.register({ name, email, password })
       setTokens(tokens.access_token, tokens.refresh_token)
-      toast.success('Welcome — let's find some insights')
+      toast.success("Welcome — let's find some insights")
       router.push('/datasets')
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Registration failed')
