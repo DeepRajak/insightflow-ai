@@ -1,0 +1,98 @@
+services:
+  - type: web
+    name: insightflow-backend
+    runtime: docker
+    dockerfilePath: apps/backend/Dockerfile
+    dockerContext: apps/backend
+
+    # Free tier — sleeps after 15 min idle; wakes on first request (~45s cold start)
+    plan: free
+
+    # Set all secrets in the Render dashboard (Settings → Environment).
+    # Values marked `sync: false` must be added manually.
+    envVars:
+      # ── Profile ───────────────────────────────────────────────
+      - key: DEPLOYMENT_PROFILE
+        value: bootstrap
+      - key: BILLING_ENABLED
+        value: "false"
+      - key: WORKER_MODE
+        value: in_process
+      - key: SCHEDULER_MODE
+        value: github_actions
+      - key: EMBEDDING_PROVIDER
+        value: google
+      - key: LLM_DEFAULT_PROVIDER
+        value: gemini-flash
+      - key: LLM_FAILOVER_PROVIDER
+        value: gemini-flash
+      - key: ENVIRONMENT
+        value: production
+
+      # ── Database / Cache / Storage ─────────────────────────────
+      - key: DATABASE_URL
+        sync: false   # set in Render dashboard
+      - key: SYNC_DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_S3_BUCKET
+        value: insightflow-uploads
+      - key: AWS_REGION
+        value: eu-north-1
+      - key: AWS_ENDPOINT_URL_S3
+        value: ""
+
+      # ── Auth ──────────────────────────────────────────────────
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+
+      # ── AI ────────────────────────────────────────────────────
+      - key: GOOGLE_GEMINI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        value: ""
+      - key: OPENAI_API_KEY
+        value: ""
+
+      # ── Cron ─────────────────────────────────────────────────
+      - key: CRON_HMAC_SECRET
+        sync: false
+
+      # ── Billing (disabled) ────────────────────────────────────
+      - key: STRIPE_SECRET_KEY
+        value: ""
+      - key: STRIPE_WEBHOOK_SECRET
+        value: ""
+
+      # ── Notifications ─────────────────────────────────────────
+      - key: RESEND_API_KEY
+        value: ""
+
+      # ── Observability ─────────────────────────────────────────
+      - key: SENTRY_DSN
+        value: ""
+      - key: POSTHOG_API_KEY
+        value: ""
+
+      # ── Misc ──────────────────────────────────────────────────
+      - key: MCP_SERVER_NAME
+        value: insightflow
+      - key: FRONTEND_URL
+        sync: false   # set to your Vercel URL, e.g. https://insightflow-ai.vercel.app
+      - key: DEMO_RATE_LIMIT_PER_HOUR
+        value: "5"
+      - key: WORKSPACE_DAILY_AI_CEILING
+        value: "200"

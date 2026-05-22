@@ -58,16 +58,27 @@
     @apply border-border;
   }
   html {
-    /* Prevent layout shift from scrollbar */
     overflow-y: scroll;
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings: "ss01" 1, "cv11" 1;
+    font-feature-settings: "ss01" 1, "cv11" 1, "kern" 1;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    line-height: 1.65;
   }
+
+  /* Prevent lopsided line-breaks on narrow screens */
+  h1, h2, h3, h4, h5, h6 {
+    text-wrap: balance;
+  }
+
+  /* Prevent orphan words at paragraph ends */
+  p {
+    text-wrap: pretty;
+  }
+
   ::selection {
     background: hsl(var(--primary));
     color: hsl(var(--primary-foreground));
@@ -78,7 +89,7 @@
    EDITORIAL UTILITIES
    ───────────────────────────────────────────────────────────── */
 @layer components {
-  /* Subtle paper grain — applied via .grain class or pseudo */
+  /* Subtle paper grain */
   .grain::before {
     content: "";
     position: absolute;
@@ -90,7 +101,7 @@
     background-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
-  /* Drop cap for editorial body copy */
+  /* Drop cap */
   .dropcap::first-letter {
     font-family: var(--font-fraunces), serif;
     font-weight: 600;
@@ -102,12 +113,67 @@
     font-variation-settings: "opsz" 144, "SOFT" 0;
   }
 
-  /* Eyebrow — ALL CAPS section label */
+  /*
+   * Eyebrow — ALL CAPS section label.
+   * 11px: one step up from 10px for better legibility at the same visual weight.
+   */
   .eyebrow {
-    @apply font-mono text-[10px] uppercase tracking-[0.2em] text-ink-mute;
+    @apply font-mono text-[11px] uppercase tracking-[0.2em] text-ink-mute;
   }
   .dark .eyebrow {
     @apply text-muted-foreground;
+  }
+
+  /*
+   * heading-display — page h1 mastheads and large card titles.
+   * Only sets the Fraunces variation settings; size/weight/tracking
+   * are handled by Tailwind utilities on each element.
+   * WONK stays at 0 — professional product, not a type specimen.
+   */
+  .heading-display {
+    font-family: var(--font-fraunces), serif;
+    font-weight: 300;
+    letter-spacing: -0.04em;
+    text-wrap: balance;
+    font-variation-settings: "opsz" 144, "SOFT" 0;
+  }
+
+  /*
+   * heading-section — h2/h3 secondary headings, typically italic.
+   * Uses opsz 144 for consistent letterform character across all heading sizes.
+   */
+  .heading-section {
+    font-family: var(--font-fraunces), serif;
+    font-weight: 300;
+    font-style: italic;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+    font-variation-settings: "opsz" 144, "SOFT" 0;
+  }
+
+  /*
+   * prose-lede — italic serif intro paragraph.
+   * Font-size stays at 1rem (matches text-base) so it doesn't break
+   * layouts that set size via Tailwind. Adds proper leading and opsz only.
+   */
+  .prose-lede {
+    font-family: var(--font-fraunces), serif;
+    font-style: italic;
+    font-size: 1rem;
+    line-height: 1.7;
+    font-variation-settings: "opsz" 48, "SOFT" 0;
+  }
+
+  /*
+   * prose-editorial — long-form body copy (AI summaries, report text).
+   * Has a reading-measure cap; safe to use in full-width article contexts.
+   */
+  .prose-editorial {
+    font-family: var(--font-fraunces), serif;
+    font-size: 1.125rem;
+    line-height: 1.8;
+    max-width: 72ch;
+    font-variation-settings: "opsz" 48, "SOFT" 0;
   }
 
   /* Numeric tabular helper */
@@ -124,16 +190,24 @@
     @apply border-foreground/80;
   }
 
-  /* Underlined link with hand-set offset */
+  /* Underlined link */
   .link {
     @apply underline decoration-from-font underline-offset-[6px] decoration-[1.5px] decoration-ink/40 transition-colors hover:decoration-primary;
   }
   .dark .link {
     @apply decoration-foreground/40;
   }
+
+  /* insight-lede — AI response key takeaway sentence */
+  .insight-lede {
+    font-family: var(--font-fraunces), serif;
+    font-size: 1.125rem;
+    line-height: 1.7;
+    font-variation-settings: "opsz" 120, "SOFT" 0;
+  }
 }
 
-/* Scrollbar — subtle paper rail */
+/* Scrollbar */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
@@ -142,7 +216,7 @@
 }
 ::-webkit-scrollbar-thumb:hover { background: hsl(var(--border) / 0.5); }
 
-/* Disable Lenis-induced layout while still smoothing wheel */
+/* Lenis scroll */
 html.lenis, html.lenis body {
   height: auto;
 }

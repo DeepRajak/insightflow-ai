@@ -8,6 +8,7 @@ const fraunces = Fraunces({
   subsets: ["latin"],
   variable: "--font-fraunces",
   display: "swap",
+  style: ["normal", "italic"],
   axes: ["opsz", "SOFT", "WONK"],
 })
 
@@ -15,11 +16,12 @@ const hanken = Hanken_Grotesk({
   subsets: ["latin"],
   variable: "--font-hanken",
   display: "swap",
+  // Variable font — no weight needed; all weights available via font-weight CSS
 })
 
 const plexMono = IBM_Plex_Mono({
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600"],
+  weight: ["400", "500", "600"],
   variable: "--font-plex-mono",
   display: "swap",
 })

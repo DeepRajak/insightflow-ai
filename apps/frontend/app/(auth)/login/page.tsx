@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
+import { Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, ApiError, setTokens } from '@/lib/api'
 import { Input } from '@/components/ui/input'
@@ -13,6 +14,7 @@ export default function LoginPage() {
   const router = useRouter()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
 
   async function submit(e: React.FormEvent) {
@@ -48,24 +50,18 @@ export default function LoginPage() {
           <div className="grain absolute inset-0 opacity-50" />
           <div className="relative">
             <span className="eyebrow">Returning subscriber</span>
-            <h1
-              className="mt-6 font-serif text-5xl font-light leading-[1.05] tracking-tightest"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
+            <h1 className="heading-display mt-6 text-5xl leading-section">
               Welcome back.
               <br />
               <span className="italic text-vermillion">What shall we ask today?</span>
             </h1>
           </div>
 
-          <blockquote
-            className="relative max-w-md font-serif text-xl italic leading-snug text-foreground/75"
-            style={{ fontVariationSettings: '"opsz" 144' }}
-          >
-            <span className="text-vermillion">“</span>
+          <blockquote className="prose-lede relative text-foreground/75">
+            <span className="text-vermillion">"</span>
             The insight you didn&apos;t know was sitting in your data —
             it&apos;s still there. Just go and pull it.
-            <span className="text-vermillion">”</span>
+            <span className="text-vermillion">"</span>
             <footer className="mt-4 font-mono text-[10px] not-italic uppercase tracking-[0.18em] text-muted-foreground">
               — From the Editor
             </footer>
@@ -81,10 +77,7 @@ export default function LoginPage() {
             className="w-full max-w-sm"
           >
             <span className="eyebrow">Form A — Sign in</span>
-            <h2
-              className="mt-3 font-serif text-3xl font-light leading-tight tracking-tightest sm:text-4xl"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
+            <h2 className="heading-display mt-3 text-3xl leading-section sm:text-4xl">
               Sign in to your{' '}
               <span className="italic text-vermillion">workspace</span>.
             </h2>
@@ -112,14 +105,24 @@ export default function LoginPage() {
                 />
               </Field>
               <Field label="Password">
-                <Input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  className="h-12 rounded-none border-0 border-b-2 border-foreground/30 bg-transparent px-0 text-base shadow-none focus-visible:border-vermillion focus-visible:ring-0"
-                />
+                <div className="relative">
+                  <Input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    className="h-12 rounded-none border-0 border-b-2 border-foreground/30 bg-transparent px-0 pr-8 text-base shadow-none focus-visible:border-vermillion focus-visible:ring-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-0 top-1/2 -translate-y-1/2 p-1 text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </Field>
 
               <button

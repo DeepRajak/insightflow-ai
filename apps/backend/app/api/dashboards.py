@@ -191,39 +191,6 @@ async def toggle_share(
     return _to_resp(d)
 
 
-@router.post("/queries/{query_id}/pin")
-async def pin_to_dashboard(
-    query_id: uuid.UUID,
-    dashboard_id: uuid.UUID,
-    workspace: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db),
-):
-    """Add a query as a widget on the dashboard.
-
-    Verifies BOTH the dashboard AND the query's parent dataset belong to the
-    caller's workspace — otherwise an attacker could embed any query they know
-    the UUID of into their own dashboard.
-    """
-    d = await db.get(Dashboard, dashboard_id)
-    if not d or d.workspace_id != workspace.id:
-        raise HTTPException(404, "Dashboard not found")
-    q = await db.get(Query, query_id)
-    if not q:
-        raise HTTPException(404, "Query not found")
-    # Workspace check on the query via its dataset
-    ds = await db.get(Dataset, q.dataset_id)
-    if not ds or ds.workspace_id != workspace.id:
-        raise HTTPException(404, "Query not found")
-    layout = list(d.layout_json or [])
-    if any(w.get("query_id") == str(query_id) for w in layout):
-        return _to_resp(d)
-    layout.append({"type": "chart", "query_id": str(query_id)})
-    d.layout_json = layout
-    q.is_pinned = True
-    await db.commit()
-    await db.refresh(d)
-    return _to_resp(d)
-
 
 public_router = APIRouter(tags=["dashboards-public"])
 

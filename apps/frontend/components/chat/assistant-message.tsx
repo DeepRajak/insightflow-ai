@@ -76,7 +76,7 @@ export function AssistantMessage({ payload, onFollowup, ts }: Props) {
 
       {/* Insight — the editorial lede */}
       {insight && (
-        <p className="font-serif text-lg leading-snug" style={{ fontVariationSettings: '"opsz" 80' }}>
+        <p className="insight-lede">
           {insight}
         </p>
       )}

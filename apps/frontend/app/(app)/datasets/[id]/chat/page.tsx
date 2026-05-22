@@ -29,7 +29,7 @@ export default function ChatPage({ params }: { params: Promise<{ id: string }> }
         <BackLink id={id} />
         <article className="border border-foreground/20 bg-paper-card p-8 text-center">
           <span className="eyebrow">Not yet ready</span>
-          <h1 className="mt-2 font-serif text-3xl font-light italic" style={{ fontVariationSettings: '"opsz" 144' }}>
+          <h1 className="heading-section mt-2 text-3xl">
             Still composing the dataset.
           </h1>
           <p className="mx-auto mt-4 max-w-md font-serif text-base italic text-muted-foreground">
@@ -54,8 +54,7 @@ export default function ChatPage({ params }: { params: Promise<{ id: string }> }
             <div>
               <span className="eyebrow">Conversation · {dataset.name}</span>
               <h1
-                className="mt-1 font-serif text-3xl font-light leading-tight tracking-tightest sm:text-4xl"
-                style={{ fontVariationSettings: '"opsz" 144' }}
+                className="heading-display mt-1 text-3xl leading-tight tracking-tightest sm:text-4xl"
               >
                 Ask, and the data{' '}
                 <span className="italic text-vermillion">will answer</span>.

@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from app.api import (
     api_keys,
     auth,
+    billing,
     dashboards,
     datasets,
     insights,
@@ -25,6 +26,7 @@ api_router.include_router(api_keys.router)
 api_router.include_router(mcp.router)
 api_router.include_router(dashboards.router)
 api_router.include_router(reports.router)
+api_router.include_router(billing.router)
 
 if settings.SCHEDULER_MODE == "github_actions":
     api_router.include_router(internal_cron.router, tags=["internal"])

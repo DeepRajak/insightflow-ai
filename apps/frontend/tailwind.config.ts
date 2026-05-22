@@ -75,6 +75,29 @@ const config: Config = {
       letterSpacing: {
         tightest: "-0.04em",
         tighter: "-0.02em",
+        snug: "-0.01em",
+        wide: "0.1em",
+        wider: "0.18em",
+        widest: "0.2em",
+      },
+      lineHeight: {
+        none: "1",
+        display: "0.92",      /* tight display headings */
+        heading: "0.95",      /* page h1 */
+        section: "1.05",      /* h2 / section headings */
+        snug: "1.375",
+        normal: "1.5",
+        relaxed: "1.625",
+        body: "1.65",         /* canonical body line-height */
+        loose: "1.75",
+        editorial: "1.8",     /* long-form editorial prose */
+      },
+      fontSize: {
+        "eyebrow": ["0.6875rem", { lineHeight: "1", letterSpacing: "0.2em" }], /* 11px */
+        "caption": ["0.6875rem", { lineHeight: "1.4", letterSpacing: "0.14em" }],
+        "label": ["0.75rem", { lineHeight: "1.4", letterSpacing: "0.1em" }],   /* 12px */
+        "data-sm": ["0.6875rem", { lineHeight: "1", letterSpacing: "0" }],     /* 11px mono */
+        "lede": ["1.125rem", { lineHeight: "1.75" }],                           /* 18px */
       },
       keyframes: {
         "accordion-down": {

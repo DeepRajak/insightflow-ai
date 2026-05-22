@@ -83,24 +83,24 @@ export function WidgetFrame({
             <button
               type="button"
               onClick={shrinkSize}
-              title="Shrink"
-              className="grid h-6 w-6 place-items-center border border-foreground/20 hover:bg-foreground hover:text-background"
+              aria-label="Shrink widget"
+              className="grid h-7 w-7 place-items-center border border-foreground/20 transition-colors hover:bg-foreground hover:text-background"
             >
               <Minimize2 className="h-3 w-3" />
             </button>
             <button
               type="button"
               onClick={cycleSize}
-              title="Resize"
-              className="grid h-6 w-6 place-items-center border border-foreground/20 hover:bg-foreground hover:text-background"
+              aria-label="Resize widget"
+              className="grid h-7 w-7 place-items-center border border-foreground/20 transition-colors hover:bg-foreground hover:text-background"
             >
               <Maximize2 className="h-3 w-3" />
             </button>
             <button
               type="button"
               onClick={onDelete}
-              title="Remove"
-              className="grid h-6 w-6 place-items-center border border-foreground/20 hover:bg-vermillion hover:text-paper-card"
+              aria-label="Remove widget"
+              className="grid h-7 w-7 place-items-center border border-foreground/20 transition-colors hover:border-destructive hover:bg-destructive hover:text-white"
             >
               <Trash2 className="h-3 w-3" />
             </button>
@@ -108,8 +108,8 @@ export function WidgetFrame({
               type="button"
               {...attributes}
               {...listeners}
-              title="Drag to reorder"
-              className="grid h-6 w-6 cursor-grab place-items-center border border-foreground/20 hover:bg-foreground hover:text-background active:cursor-grabbing"
+              aria-label="Drag to reorder widget"
+              className="grid h-7 w-7 cursor-grab place-items-center border border-foreground/20 transition-colors hover:bg-foreground hover:text-background active:cursor-grabbing"
             >
               <GripVertical className="h-3 w-3" />
             </button>

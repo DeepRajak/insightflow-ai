@@ -78,13 +78,10 @@ export default function DatasetsPage() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="eyebrow">Volume I · Section I</span>
-            <h1
-              className="mt-2 font-serif text-5xl font-light leading-[0.95] tracking-tightest sm:text-6xl"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
+            <h1 className="heading-display mt-2 text-5xl leading-heading sm:text-6xl">
               The <span className="italic text-vermillion">Datasets</span>
             </h1>
-            <p className="mt-3 max-w-xl font-serif text-base italic leading-relaxed text-muted-foreground">
+            <p className="prose-lede mt-3 text-muted-foreground">
               Every dataset connected to this workspace, with its profile, semantic layer and EDA
               status. Click any title to enter its dossier.
             </p>
@@ -171,7 +168,6 @@ function DatasetRow({ dataset, index }: { dataset: DatasetListItem; index: numbe
         {/* Index number */}
         <span
           className="hidden w-12 shrink-0 font-serif text-3xl italic text-vermillion/60 sm:block"
-          style={{ fontVariationSettings: '"opsz" 144' }}
         >
           {String(index + 1).padStart(2, '0')}
         </span>
@@ -184,10 +180,7 @@ function DatasetRow({ dataset, index }: { dataset: DatasetListItem; index: numbe
               {dataset.source_type}
             </span>
           </div>
-          <h2
-            className="mt-1 truncate font-serif text-2xl font-light leading-tight tracking-tightest group-hover:text-vermillion"
-            style={{ fontVariationSettings: '"opsz" 144' }}
-          >
+          <h2 className="heading-display mt-1 truncate text-2xl leading-section group-hover:text-vermillion">
             {dataset.name}
           </h2>
           <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
@@ -227,8 +220,7 @@ function EmptyShelf({ onConnect }: { onConnect: () => void }) {
       <div className="relative">
         <span className="font-serif text-6xl italic text-vermillion/30">∅</span>
         <h2
-          className="mt-4 font-serif text-3xl font-light italic leading-tight"
-          style={{ fontVariationSettings: '"opsz" 144' }}
+          className="heading-section mt-4 text-3xl leading-tight"
         >
           No datasets yet
         </h2>

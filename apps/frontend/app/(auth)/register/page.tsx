@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
+import { Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, ApiError, setTokens } from '@/lib/api'
 import { Input } from '@/components/ui/input'
@@ -21,6 +22,7 @@ export default function RegisterPage() {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
 
   async function submit(e: React.FormEvent) {
@@ -29,7 +31,7 @@ export default function RegisterPage() {
     try {
       const tokens = await api.auth.register({ name, email, password })
       setTokens(tokens.access_token, tokens.refresh_token)
-      toast.success('Welcome — let’s find some insights')
+      toast.success('Welcome — let's find some insights')
       router.push('/datasets')
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Registration failed')
@@ -54,10 +56,7 @@ export default function RegisterPage() {
           <div className="grain absolute inset-0 opacity-50" />
           <div className="relative">
             <span className="eyebrow">A free subscription</span>
-            <h1
-              className="mt-6 font-serif text-5xl font-light leading-[1.05] tracking-tightest"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
+            <h1 className="heading-display mt-6 text-5xl leading-section">
               Begin asking your data{' '}
               <span className="italic text-vermillion">better questions.</span>
             </h1>
@@ -72,7 +71,7 @@ export default function RegisterPage() {
             <ul className="mt-4 space-y-3">
               {PERKS.map((p) => (
                 <li key={p.n} className="flex items-baseline gap-4">
-                  <span className="font-serif text-xl text-vermillion italic" style={{ fontVariationSettings: '"opsz" 144' }}>
+                  <span className="font-serif text-xl italic text-vermillion">
                     Nº {p.n}
                   </span>
                   <span className="text-base">{p.label}</span>
@@ -90,10 +89,7 @@ export default function RegisterPage() {
             className="w-full max-w-sm"
           >
             <span className="eyebrow">Form B — Subscribe</span>
-            <h2
-              className="mt-3 font-serif text-3xl font-light leading-tight tracking-tightest sm:text-4xl"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
+            <h2 className="heading-display mt-3 text-3xl leading-section sm:text-4xl">
               Create your{' '}
               <span className="italic text-vermillion">account</span>.
             </h2>
@@ -131,15 +127,25 @@ export default function RegisterPage() {
                 />
               </Field>
               <Field label="Password (8+ chars)">
-                <Input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="new-password"
-                  className="h-12 rounded-none border-0 border-b-2 border-foreground/30 bg-transparent px-0 text-base shadow-none focus-visible:border-vermillion focus-visible:ring-0"
-                />
+                <div className="relative">
+                  <Input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="h-12 rounded-none border-0 border-b-2 border-foreground/30 bg-transparent px-0 pr-8 text-base shadow-none focus-visible:border-vermillion focus-visible:ring-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-0 top-1/2 -translate-y-1/2 p-1 text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </Field>
 
               <button

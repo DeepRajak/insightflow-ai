@@ -7,6 +7,7 @@ import { motion } from 'framer-motion'
 import { ArrowRight, Globe, LayoutDashboard, Loader2, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { DeleteDialog } from '@/components/shared/delete-dialog'
 import { useDashboards, useCreateDashboard, useDeleteDashboard } from '@/hooks/use-dashboards'
 import { ApiError } from '@/lib/api'
 import { relativeTime } from '@/lib/utils'
@@ -17,6 +18,7 @@ export default function DashboardsListPage() {
   const create = useCreateDashboard()
   const remove = useDeleteDashboard()
   const [name, setName] = useState('')
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   async function createNew() {
     const trimmed = name.trim() || 'Untitled report'
@@ -29,19 +31,18 @@ export default function DashboardsListPage() {
     }
   }
 
+  const deletingDashboard = dashboards?.find((d) => d.id === deletingId)
+
   return (
     <div className="space-y-10">
       {/* Masthead */}
       <header className="border-b border-foreground/20 pb-6">
         <div>
           <span className="eyebrow">Volume I · Section II</span>
-          <h1
-            className="mt-2 font-serif text-5xl font-light leading-[0.95] tracking-tightest sm:text-6xl"
-            style={{ fontVariationSettings: '"opsz" 144' }}
-          >
+          <h1 className="heading-display mt-2 text-5xl leading-heading sm:text-6xl">
             The <span className="italic text-vermillion">Dashboards</span>
           </h1>
-          <p className="mt-3 max-w-xl font-serif text-base italic leading-relaxed text-muted-foreground">
+          <p className="prose-lede mt-3 text-muted-foreground">
             Composed pages of charts, KPIs and prose. Pin a query from any conversation to add it
             to a dashboard. Share a dashboard by a public link.
           </p>
@@ -58,6 +59,7 @@ export default function DashboardsListPage() {
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Name your new dashboard…"
+            aria-label="Dashboard name"
             className="flex-1 max-w-md border-0 border-b-2 border-foreground/30 bg-transparent px-0 py-2 font-serif text-lg italic placeholder:text-muted-foreground focus:border-vermillion focus:outline-none focus:ring-0"
           />
           <button
@@ -82,12 +84,11 @@ export default function DashboardsListPage() {
           <div className="grain pointer-events-none absolute inset-0 opacity-30" />
           <LayoutDashboard className="mx-auto h-10 w-10 text-foreground/30" />
           <h2
-            className="mt-4 font-serif text-3xl font-light italic"
-            style={{ fontVariationSettings: '"opsz" 144' }}
+            className="heading-section mt-4 text-3xl"
           >
             No dashboards yet
           </h2>
-          <p className="mx-auto mt-2 max-w-md font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+          <p className="mx-auto mt-2 max-w-md font-serif text-sm italic text-muted-foreground">
             Create one above to start composing.
           </p>
         </div>
@@ -107,8 +108,7 @@ export default function DashboardsListPage() {
                   {relativeTime(d.updated_at)}
                 </span>
                 <h2
-                  className="mt-2 font-serif text-2xl font-light leading-tight tracking-tightest group-hover:text-vermillion"
-                  style={{ fontVariationSettings: '"opsz" 144' }}
+                  className="heading-display mt-2 text-2xl leading-tight tracking-tightest group-hover:text-vermillion"
                 >
                   {d.name}
                 </h2>
@@ -126,23 +126,17 @@ export default function DashboardsListPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => {
-                      if (confirm(`Delete dashboard "${d.name}"?`)) {
-                        remove.mutate(d.id, {
-                          onSuccess: () => toast.success('Deleted'),
-                          onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Delete failed'),
-                        })
-                      }
-                    }}
-                    className="grid h-6 w-6 place-items-center border border-foreground/20 text-muted-foreground hover:border-vermillion hover:bg-vermillion hover:text-paper-card"
-                    title="Delete"
+                    type="button"
+                    onClick={() => setDeletingId(d.id)}
+                    aria-label={`Delete dashboard ${d.name}`}
+                    className="grid h-8 w-8 place-items-center border border-foreground/20 text-muted-foreground transition-colors hover:border-destructive hover:bg-destructive hover:text-white"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
                   <Link
                     href={`/dashboards/${d.id}`}
-                    className="grid h-6 w-6 place-items-center border border-foreground/20 hover:bg-foreground hover:text-background"
-                    title="Open"
+                    aria-label={`Open dashboard ${d.name}`}
+                    className="grid h-8 w-8 place-items-center border border-foreground/20 transition-colors hover:bg-foreground hover:text-background"
                   >
                     <ArrowRight className="h-3 w-3" />
                   </Link>
@@ -152,6 +146,27 @@ export default function DashboardsListPage() {
           ))}
         </div>
       )}
+
+      <DeleteDialog
+        open={deletingId !== null}
+        onClose={() => setDeletingId(null)}
+        pending={remove.isPending}
+        title={`Delete "${deletingDashboard?.name ?? 'this dashboard'}"?`}
+        description="This dashboard and all its widgets will be permanently removed."
+        onConfirm={() => {
+          if (!deletingId) return
+          remove.mutate(deletingId, {
+            onSuccess: () => {
+              toast.success('Deleted')
+              setDeletingId(null)
+            },
+            onError: (e) => {
+              toast.error(e instanceof ApiError ? e.message : 'Delete failed')
+              setDeletingId(null)
+            },
+          })
+        }}
+      />
     </div>
   )
 }
