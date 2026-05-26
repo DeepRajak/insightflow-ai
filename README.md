@@ -154,4 +154,4 @@ see §2.6 of `MASTER_IMPLEMENTATION_DIRECTIVE.md` or [DEPLOY.md](./DEPLOY.md) §
 | 5B — Insights agent + MCP server | ✅ |
 | 6 — Billing | ⛔ Skipped on Profile B (per design) |
 | 7 — Tests (auth, sqlparse fuzz, cleaning) | ✅ Coverage TBD |
-| 8 — Deploy | 📘 [Guide ready](./DEPLOY.md) |
+| 8 — Deploy | 📘 [Guide ready](./DEPLOY.md)    |
