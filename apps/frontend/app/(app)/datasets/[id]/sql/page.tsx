@@ -1,210 +1,165 @@
 'use client'
 
-/**
- * SQL Editor page — Monaco-powered, two-pane (editor / results), with
- * query history sidebar. The editor is dynamically imported so its 1.5MB
- * bundle doesn't ship with the rest of the app.
- */
-import { use, useEffect, useMemo, useState } from 'react'
-import dynamic from 'next/dynamic'
-import Link from 'next/link'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Code2, History, Loader2, Pin, Play } from 'lucide-react'
-import { toast } from 'sonner'
+import { Play } from 'lucide-react'
+import Link from 'next/link'
+import { use, useEffect, useRef, useState } from 'react'
 
-import { DataTable } from '@/components/charts'
-import { useDataset } from '@/hooks/use-datasets'
-import { usePinQuery, useQueryHistory, useRunSQLQuery } from '@/hooks/use-queries'
-import { ApiError } from '@/lib/api'
-import { relativeTime } from '@/lib/utils'
+import { PageProblem } from '@/components/brief/page-problem'
+import { askAbout } from '@/components/datasets/facts'
+import { action } from '@/components/shared/action'
+import { PageHead } from '@/components/shared/page-head'
+import { workspaceKey } from '@/hooks/poll'
+import { isReading, useDataset } from '@/hooks/use-datasets'
+import { useRunSQLQuery } from '@/hooks/use-queries'
+import { ApiError, type DatasetDetail } from '@/lib/api'
+import { ColumnList } from './column-list'
+import { explain } from './problem'
+import { RecentQueries } from './recent-queries'
+import { Result } from './result'
+import { insertText, SqlEditor } from './sql-editor'
+import { StartFrom } from './start-from'
 
-const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-64 items-center justify-center font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-      Loading editor…
-    </div>
-  ),
-})
+const STARTER = 'SELECT *\nFROM data\nLIMIT 100'
 
-const STARTER_SQL = (table: string) =>
-  `-- ${table}\nSELECT *\nFROM data\nLIMIT 100;\n`
-
-export default function SqlEditorPage({ params }: { params: Promise<{ id: string }> }) {
+export default function SqlPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const qc = useQueryClient()
-  const { data: dataset } = useDataset(id)
-  const { data: history } = useQueryHistory(id)
-  const run = useRunSQLQuery()
-  const pin = usePinQuery()
-  const [sql, setSql] = useState('')
-  const [result, setResult] = useState<{ columns: string[]; rows: unknown[][]; ms?: number; queryId?: string } | null>(null)
+  const { data, error, refetch } = useDataset(id)
 
-  // Seed editor with a starter query once the dataset loads
-  useEffect(() => {
-    if (!sql && dataset) setSql(STARTER_SQL(dataset.name))
-  }, [dataset]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Cmd/Ctrl+Enter to run
-  useEffect(() => {
-    function handler(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault()
-        execute()
-      }
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [sql, run.isPending]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const sqlHistory = useMemo(
-    () => (history ?? []).filter((q) => q.type === 'sql' && q.generated_sql),
-    [history],
+  if (error && !data) {
+    return <PageProblem error={error} what="dataset" back={{ href: '/datasets', label: 'See your datasets' }} onRetry={() => void refetch()} />
+  }
+  return (
+    <div className="space-y-8">
+      <PageHead
+        title={data ? `Query ${data.name}` : 'Write a query'}
+        back={{ href: `/datasets/${id}`, label: 'Back to the dataset' }}
+        actions={<Link href={askAbout(id)} className={action('secondary')}>Ask in plain words instead</Link>}
+      >
+        Your rows are in one table called <code className="font-mono text-[0.95em] text-ink">data</code>. A query can read it but not
+        change it, and up to 1,000 rows come back. The language is DuckDB SQL, which is close to Postgres.
+      </PageHead>
+      {data ? (
+        data.eda_status === 'done' ? <Workbench key={id} dataset={data} /> : (
+          <p role="status" className="max-w-lg leading-relaxed">
+            {isReading(data)
+              ? 'This dataset is still being read. The editor opens by itself when it is done.'
+              : 'This dataset could not be read, so there is nothing to query yet. Its page says what went wrong.'}
+          </p>
+        )
+      ) : (
+        <div aria-hidden className="grid gap-8 motion-safe:animate-pulse lg:grid-cols-[minmax(0,1fr)_17rem]">
+          <div className="h-72 border border-ink/20 bg-ink/5" />
+          <div className="h-72 bg-ink/5" />
+        </div>
+      )}
+    </div>
   )
+}
 
-  async function execute() {
-    if (!sql.trim() || run.isPending || !dataset) return
-    try {
-      const res = await run.mutateAsync({ dataset_id: dataset.id, sql })
-      setResult({ ...res.result_data, ms: res.execution_ms ?? undefined, queryId: res.query_id })
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Query failed')
-    }
+const DRAFT = 'ifa_sql_draft'
+
+/** A query sent here by a "Run it yourself" button. */
+function sentHere(datasetId: string): string | null {
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(DRAFT) ?? 'null') as { dataset_id?: string; sql?: string } | null
+    return draft?.dataset_id === datasetId ? draft.sql || null : null
+  } catch {
+    return null
+  }
+}
+
+function Workbench({ dataset }: { dataset: DatasetDetail }) {
+  const { id } = dataset
+  const qc = useQueryClient()
+  const run = useRunSQLQuery()
+  const box = useRef<HTMLTextAreaElement>(null)
+  const kept = ['sql-draft', workspaceKey(), id]
+  // This part is only shown once the dataset is here, so never on the server: storage can be read at once.
+  const [sql, setSql] = useState(() => sentHere(id) ?? qc.getQueryData<string>(kept) ?? STARTER)
+
+  // Unsent work is still here after a look at another page, and gone after signing out.
+  function change(text: string) {
+    setSql(text)
+    qc.setQueryDefaults(kept, { gcTime: Infinity })
+    qc.setQueryData(kept, text)
   }
 
-  function loadHistory(sqlText: string) {
-    setSql(sqlText)
+  // Someone who came to write starts in the editor. On a phone that would open the keyboard.
+  useEffect(() => {
+    if (window.matchMedia('(pointer: fine)').matches) box.current?.focus({ preventScroll: true })
+    // Used once, so a later visit does not bring it back.
+    if (sentHere(id)) sessionStorage.removeItem(DRAFT)
+  }, [id])
+
+  function start() {
+    if (sql.trim() && !run.isPending) run.mutate({ dataset_id: id, sql })
   }
 
-  function pinResult() {
-    if (!result?.queryId) return
-    pin.mutate(result.queryId, {
-      onSuccess: () => toast.success('Pinned — find it in dashboards'),
-      onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not pin'),
-    })
-  }
+  const ran = run.variables?.sql ?? ''
+  const refused = run.error instanceof ApiError && run.error.status === 400
+  const problem = run.error ? (refused ? explain(run.error.message, ran) : { text: run.error.message, at: null, original: null }) : null
+  // Once the text has changed, the place no longer points at the right word.
+  const at = ran === sql ? (problem?.at ?? null) : null
 
   return (
-    <div className="space-y-6">
-      <Link
-        href={`/datasets/${id}`}
-        className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground hover:text-vermillion"
-      >
-        <ArrowLeft className="h-3 w-3" /> Back to dataset
-      </Link>
-
-      <header className="border-b border-foreground/20 pb-4">
-        <span className="eyebrow">Workshop · SQL editor</span>
-        <h1
-          className="heading-display mt-2 text-4xl leading-tight tracking-tightest sm:text-5xl"
-        >
-          Write SQL on{' '}
-          <span className="italic text-vermillion">{dataset?.name ?? '…'}</span>
-        </h1>
-        <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-          DuckDB dialect · table named <span className="text-foreground">data</span> · LIMIT 1000
-          auto-appended · ⌘↵ to run
-        </p>
-      </header>
-
-      <div className="grid gap-6 lg:grid-cols-[1fr_240px]">
-        {/* Editor + result */}
-        <div className="space-y-4">
-          <div className="border border-foreground/20 bg-paper-card">
-            <div className="flex items-center justify-between border-b border-foreground/15 px-3 py-2">
-              <span className="eyebrow flex items-center gap-1.5">
-                <Code2 className="h-3 w-3" /> Query
-              </span>
-              <button
-                onClick={execute}
-                disabled={run.isPending || !sql.trim()}
-                className="inline-flex items-center gap-1.5 border border-foreground bg-foreground px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-background hover:bg-vermillion hover:border-vermillion disabled:opacity-40"
-              >
-                {run.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                Run query
-              </button>
-            </div>
-            <MonacoEditor
-              height="280px"
-              language="sql"
-              theme="vs"
-              value={sql}
-              onChange={(v) => setSql(v ?? '')}
-              options={{
-                fontFamily: 'IBM Plex Mono, ui-monospace, monospace',
-                fontSize: 13,
-                minimap: { enabled: false },
-                scrollBeyondLastLine: false,
-                lineNumbers: 'on',
-                renderLineHighlight: 'gutter',
-                padding: { top: 12, bottom: 12 },
-                wordWrap: 'on',
-                tabSize: 2,
-              }}
-            />
+    <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="min-w-0">
+        <div className="border border-ink bg-paper-card">
+          <SqlEditor box={box} value={sql} onChange={change} onRun={start} mark={at} invalid={Boolean(problem)} describedBy="sql-hint sql-problem" />
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-ink/20 p-3">
+            <p id="sql-hint" className="hidden text-sm text-ink-mute sm:block">
+              Ctrl+Enter runs it (⌘ Enter on a Mac). Tab indents. Press Esc first to leave with Tab.
+            </p>
+            <button type="button" onClick={start} disabled={run.isPending || !sql.trim()} className={action()}>
+              <Play className="h-3.5 w-3.5" aria-hidden /> {run.isPending ? 'Running…' : 'Run the query'}
+            </button>
           </div>
-
-          {/* Result */}
-          {result && (
-            <section className="space-y-3">
-              <header className="flex items-center justify-between border-b border-foreground/15 pb-2">
-                <div>
-                  <span className="eyebrow">Result</span>
-                  <p className="mt-1 font-serif text-xl italic">
-                    {result.rows.length} rows
-                    {result.ms != null && (
-                      <span className="ml-2 font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
-                        · {result.ms}ms
-                      </span>
-                    )}
-                  </p>
-                </div>
-                {result.queryId && (
+        </div>
+        <div id="sql-problem" role="alert">
+          {problem && (
+            <div className="mt-4 border-l-2 border-ink pl-5">
+              <p className="break-words leading-relaxed">
+                {at && <span className="font-medium">Line {at.line}: </span>}{problem.text}
+              </p>
+              <div className="flex flex-wrap items-center gap-x-5">
+                {at && (
                   <button
-                    onClick={pinResult}
-                    disabled={pin.isPending}
-                    className="inline-flex items-center gap-1.5 border border-vermillion px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-vermillion hover:bg-vermillion hover:text-paper-card disabled:opacity-40"
+                    type="button"
+                    onClick={() => { box.current?.focus(); box.current?.setSelectionRange(at.from, at.to) }}
+                    className={action('quiet', 'min-h-10')}
                   >
-                    <Pin className="h-3 w-3" />
-                    Pin result
+                    Go to it
                   </button>
                 )}
-              </header>
-              <DataTable columns={result.columns} rows={result.rows} maxHeight={420} />
-            </section>
+                {!refused && <button type="button" onClick={start} className={action('quiet', 'min-h-10')}>Try again</button>}
+              </div>
+              {problem.original && (
+                <details className="text-sm text-ink-mute">
+                  <summary className="min-h-10 cursor-pointer py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink">What the database said</summary>
+                  <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">{problem.original}</pre>
+                </details>
+              )}
+            </div>
           )}
         </div>
+      </div>
 
-        {/* History sidebar */}
-        <aside className="space-y-3">
-          <h3 className="eyebrow flex items-center gap-1.5">
-            <History className="h-3 w-3" /> History
-          </h3>
-          {sqlHistory.length === 0 ? (
-            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-              No queries yet.
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {sqlHistory.slice(0, 10).map((q) => (
-                <li key={q.id}>
-                  <button
-                    onClick={() => loadHistory(q.generated_sql ?? '')}
-                    className="group block w-full border border-foreground/15 bg-paper-card p-2 text-left transition-all hover:border-vermillion hover:shadow-[2px_2px_0_#0a0a0a]"
-                  >
-                    <code className="line-clamp-3 block font-mono text-[10px] text-foreground/80">
-                      {(q.generated_sql ?? '').slice(0, 80)}
-                    </code>
-                    <div className="mt-1 flex items-center justify-between font-mono text-[9px] uppercase tracking-[0.16em] text-muted-foreground">
-                      <span>{relativeTime(q.created_at)}</span>
-                      {q.is_pinned && <Pin className="h-3 w-3 text-vermillion" />}
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </aside>
+      {/* Last on a phone, where the result has to follow the query it came from. */}
+      <aside className="order-last space-y-8 lg:order-none lg:row-span-2">
+        <ColumnList dataset={dataset} onPick={(name) => insertText(box.current, name)} />
+        <RecentQueries datasetId={id} onPick={(old) => insertText(box.current, old, true)} />
+      </aside>
+
+      <div className="min-w-0">
+        <p role="status" className="sr-only">
+          {run.isPending ? 'Running the query.' : run.data ? `${run.data.result_data.rows.length} rows came back.` : ''}
+        </p>
+        {run.isPending && <div aria-hidden className="h-64 bg-ink/5 motion-safe:animate-pulse" />}
+        {!run.data && !run.isPending && !problem && (
+          <StartFrom dataset={dataset} onPick={(query) => insertText(box.current, query, true)} />
+        )}
+        {run.data && <Result key={run.data.query_id} answer={run.data} sql={ran} dataset={dataset} />}
       </div>
     </div>
   )

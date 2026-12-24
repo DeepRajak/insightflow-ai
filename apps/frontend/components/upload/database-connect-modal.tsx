@@ -1,224 +1,133 @@
 'use client'
 
-import { useState } from 'react'
-import { CheckCircle2, Loader2, X } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
-import { Dialog, DialogContent } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { api, ApiError } from '@/lib/api'
+import { FIELD, PANEL } from '@/components/shared/field'
+import {
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
+} from '@/components/ui/dialog'
+import { problemText } from '@/hooks/use-datasets'
+import { api } from '@/lib/api'
+import { Field, NO_FILL, Outcome, SECRET } from './connect-form'
 
-interface Props {
-  source: 'postgres' | 'mysql'
-  open: boolean
-  onClose: () => void
-  onCreated?: (datasetId: string) => void
-}
+const PORT = { postgres: '5432', mysql: '3306' }
 
-const DEFAULT_PORTS = { postgres: 5432, mysql: 3306 }
+/** Test the connection first, then choose one of its tables. `children` is the button that opens it. */
+export function DatabaseConnectModal({ source, onCreated, children }: {
+  source: 'postgres' | 'mysql'; onCreated: (datasetId: string) => void; children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const [server, setServer] = useState({ host: '', port: PORT[source], database: '', username: '', password: '' })
+  const [table, setTable] = useState('')
+  const [name, setName] = useState('')
+  /** Null until these connection details have been tested. */
+  const [tables, setTables] = useState<string[] | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const latest = useRef(server)
+  const step = useRef<HTMLDivElement>(null)
 
-export function DatabaseConnectModal({ source, open, onClose, onCreated }: Props) {
-  const [form, setForm] = useState({
-    name: '',
-    host: '',
-    port: DEFAULT_PORTS[source],
-    database: '',
-    username: '',
-    password: '',
-    table: '',
-  })
-  const [tested, setTested] = useState<{ ok: boolean; message: string; tables?: string[] | null } | null>(null)
-  const [testing, setTesting] = useState(false)
-  const [connecting, setConnecting] = useState(false)
+  useEffect(() => {
+    if (tables) step.current?.querySelector<HTMLElement>('select, input')?.focus()
+  }, [tables])
 
-  function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
-    setForm((f) => ({ ...f, [key]: value }))
-    setTested(null)
+  const change = (key: keyof typeof server) => (e: { target: { value: string } }) => {
+    latest.current = { ...latest.current, [key]: e.target.value }
+    setServer(latest.current)
+    setTables(null)
+    setTable('')
+    setProblem(null)
   }
 
-  async function test() {
-    setTesting(true)
-    try {
-      const res = await api.datasets.testDatabase({ ...form, source_type: source })
-      setTested(res)
-      if (res.ok) toast.success(res.message)
-      else toast.error(res.message)
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Connection test failed')
-    } finally {
-      setTesting(false)
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setProblem(null)
+    const body = {
+      ...server, port: Number(server.port) || Number(PORT[source]), source_type: source, table,
+      name: name.trim() || table || server.database,
     }
-  }
-
-  async function connect() {
-    if (!form.table) {
-      toast.error('Choose a table to ingest')
-      return
-    }
-    setConnecting(true)
     try {
-      const res = await api.datasets.connectDatabase({ ...form, source_type: source })
-      toast.success('Connected — analysis started')
-      onCreated?.(res.dataset_id)
+      if (tables) {
+        const made = await api.datasets.connectDatabase(body)
+        toast.success('Connected. Reading the data now.')
+        setOpen(false)
+        onCreated(made.dataset_id)
+      } else {
+        const test = await api.datasets.testDatabase(body)
+        // Edited while it was being tested: this answer is about something else.
+        if (latest.current !== server) return
+        if (test.ok) setTables(test.tables ?? [])
+        else setProblem(test.message)
+      }
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Connection failed')
+      setProblem(problemText(err, 'The server could not do that. Try again.'))
     } finally {
-      setConnecting(false)
+      setBusy(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-lg gap-0 border-foreground bg-paper-card p-0 shadow-[6px_6px_0_#0a0a0a]">
-        {/* Masthead */}
-        <header className="flex items-start justify-between border-b border-foreground/20 px-6 py-5">
-          <div>
-            <span className="eyebrow">New connection · {source}</span>
-            <h2
-              className="mt-1 font-serif text-2xl font-light italic leading-tight tracking-tightest"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
-              Connect a <span className="text-vermillion">{source}</span> source
-            </h2>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>{children}</DialogTrigger>
+      <DialogContent className={PANEL}>
+        <DialogHeader>
+          <DialogTitle className="heading-display text-3xl">Connect {source === 'postgres' ? 'PostgreSQL' : 'MySQL'}</DialogTitle>
+          <DialogDescription className="text-base text-ink-mute">
+            InsightFlow only reads, so a login that can only read is enough. The database has to be reachable from the internet.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          <div className="grid grid-cols-[1fr_6rem] gap-4">
+            <Field label="Host">
+              {(ids) => <input {...ids} {...NO_FILL} required value={server.host} onChange={change('host')} placeholder="db.example.com" className={FIELD} />}
+            </Field>
+            <Field label="Port">
+              {(ids) => <input {...ids} {...NO_FILL} required inputMode="numeric" pattern="[0-9]{1,5}" title="A number, such as 5432" value={server.port} onChange={change('port')} className={FIELD} />}
+            </Field>
           </div>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground" aria-label="Close">
-            <X className="h-4 w-4" />
-          </button>
-        </header>
-
-        {/* Form */}
-        <div className="space-y-5 px-6 py-6">
-          <Field label="Connection name">
-            <Input
-              placeholder="Production OLTP"
-              value={form.name}
-              onChange={(e) => update('name', e.target.value)}
-              className={fieldClass}
-            />
+          <Field label="Database">
+            {(ids) => <input {...ids} {...NO_FILL} required value={server.database} onChange={change('database')} className={FIELD} />}
           </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Database user">
+              {(ids) => <input {...ids} {...NO_FILL} name="database-user" required value={server.username} onChange={change('username')} className={FIELD} />}
+            </Field>
+            <Field label="Database password">
+              {(ids) => <input {...ids} {...SECRET} name="database-secret" value={server.password} onChange={change('password')} className={FIELD} />}
+            </Field>
+          </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2">
-              <Field label="Host">
-                <Input
-                  placeholder="db.example.com"
-                  value={form.host}
-                  onChange={(e) => update('host', e.target.value)}
-                  className={fieldClass}
-                />
+          {tables && (
+            <div ref={step} className="grid gap-4 border-t border-ink/20 pt-4 sm:grid-cols-2">
+              <Field label="Table" hint={tables.length ? undefined : 'No tables were listed for this login. Type a name if you know one.'}>
+                {(ids) =>
+                  tables.length ? (
+                    <select {...ids} required value={table} onChange={(e) => setTable(e.target.value)} className={FIELD}>
+                      <option value="">Choose a table</option>
+                      {tables.map((t) => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  ) : (
+                    <input {...ids} {...NO_FILL} required value={table} onChange={(e) => setTable(e.target.value)} className={FIELD} />
+                  )
+                }
+              </Field>
+              <Field label="Name it" optional hint="Empty uses the table's name.">
+                {(ids) => <input {...ids} maxLength={255} value={name} onChange={(e) => setName(e.target.value)} className={FIELD} />}
               </Field>
             </div>
-            <Field label="Port">
-              <Input
-                type="number"
-                value={form.port}
-                onChange={(e) => update('port', Number(e.target.value) || DEFAULT_PORTS[source])}
-                className={fieldClass}
-              />
-            </Field>
-          </div>
-
-          <Field label="Database">
-            <Input
-              placeholder="my_database"
-              value={form.database}
-              onChange={(e) => update('database', e.target.value)}
-              className={fieldClass}
-            />
-          </Field>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Username">
-              <Input
-                value={form.username}
-                onChange={(e) => update('username', e.target.value)}
-                autoComplete="off"
-                className={fieldClass}
-              />
-            </Field>
-            <Field label="Password">
-              <Input
-                type="password"
-                value={form.password}
-                onChange={(e) => update('password', e.target.value)}
-                autoComplete="new-password"
-                className={fieldClass}
-              />
-            </Field>
-          </div>
-
-          <Field label="Table">
-            {tested?.tables?.length ? (
-              <select
-                value={form.table}
-                onChange={(e) => update('table', e.target.value)}
-                className={`${fieldClass} appearance-none`}
-              >
-                <option value="">Select a table…</option>
-                {tested.tables.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <Input
-                placeholder="public.orders"
-                value={form.table}
-                onChange={(e) => update('table', e.target.value)}
-                className={fieldClass}
-              />
-            )}
-          </Field>
-
-          {tested && (
-            <div
-              className={`border-l-2 px-3 py-2 font-mono text-xs ${
-                tested.ok ? 'border-forest text-forest' : 'border-destructive text-destructive'
-              }`}
-            >
-              {tested.ok ? '✓ ' : '✗ '}
-              {tested.message}
-              {tested.tables?.length ? ` · ${tested.tables.length} tables found` : ''}
-            </div>
           )}
-        </div>
 
-        {/* Actions */}
-        <footer className="flex items-center justify-between border-t border-foreground/20 bg-paper px-6 py-4">
-          <button
-            type="button"
-            onClick={test}
-            disabled={testing || !form.host || !form.database}
-            className="inline-flex items-center gap-2 border border-foreground bg-transparent px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] hover:bg-foreground hover:text-background disabled:opacity-40"
-          >
-            {testing ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
-            {testing ? 'Testing…' : 'Test connection'}
-          </button>
-
-          <button
-            type="button"
-            onClick={connect}
-            disabled={connecting || !tested?.ok}
-            className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-background hover:bg-vermillion hover:border-vermillion disabled:opacity-40"
-          >
-            {connecting && <Loader2 className="h-3 w-3 animate-spin" />}
-            {connecting ? 'Connecting…' : 'Connect →'}
-          </button>
-        </footer>
+          <Outcome
+            busy={busy}
+            problem={problem}
+            passed={tables && `The connection works. ${tables.length === 1 ? 'One table' : `${tables.length} tables`} found.`}
+            label={tables ? (busy ? 'Connecting…' : 'Load this table') : busy ? 'Testing…' : 'Test the connection'}
+          />
+        </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-const fieldClass =
-  'h-11 rounded-none border-0 border-b-2 border-foreground/30 bg-transparent px-0 text-sm shadow-none focus-visible:border-vermillion focus-visible:ring-0'
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <span className="eyebrow">{label}</span>
-      <div className="mt-1">{children}</div>
-    </label>
   )
 }

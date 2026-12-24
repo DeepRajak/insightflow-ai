@@ -1,68 +1,107 @@
-"""EDA pipeline worker — runs in-process in Profile B (via FastAPI BackgroundTasks).
-
-Profile A would wrap this in a @celery_app.task — see directive §2.6.
-"""
+"""Dataset worker: runs after an upload, a new connection or a reprocess."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 import uuid
+from collections.abc import Callable
+
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import AsyncSessionLocal
 from app.models.dataset import Dataset
-from app.services import cleaning_service, eda_service, etl_service, kpi_service, metrics_service
-from app.services.ai import service as ai_service
+from app.services import insights_service, pipeline
+from app.services.connectors.errors import is_panic
+from app.services.query_service import DataUnavailable
+from app.services.recovery import INTERRUPTED
 
 logger = logging.getLogger(__name__)
 
+UNEXPECTED = "Something went wrong while working through this data. Try again."
+
+# Datasets with a load queued or running in this process, and when it was asked for. The stored status
+# cannot tell a slow load from a lost one. There is one process, and it closes interrupted work at start-up.
+_loads: dict[str, float] = {}
+_HANGS_AFTER_S = 15 * 60  # the last resort, for a load that never ends
+
+
+def claim(dataset_id: str) -> bool:
+    """Take a dataset for one load. False while another has it."""
+    asked = _loads.get(dataset_id)
+    if asked is not None and time.monotonic() - asked < _HANGS_AFTER_S:
+        return False
+    _loads[dataset_id] = time.monotonic()
+    return True
+
+
+def release(dataset_id: str) -> None:
+    _loads.pop(dataset_id, None)
+
 
 async def run_eda_pipeline_impl(dataset_id: str) -> None:
-    """End-to-end: load → clean → EDA → KPIs → AI summary → metrics autogen."""
+    """Load, clean, profile and summarise a dataset, then look for changes in it."""
+    claimed = _loads.get(dataset_id)
+
+    def still_ours() -> bool:
+        """Another load may have taken over from one that was thought lost."""
+        return _loads.get(dataset_id) == claimed
+
+    try:
+        await _run(dataset_id, still_ours)
+    finally:
+        if still_ours():
+            release(dataset_id)
+
+
+async def _run(dataset_id: str, still_ours: Callable[[], bool]) -> None:
     ds_id = uuid.UUID(dataset_id)
     async with AsyncSessionLocal() as db:
         ds = await db.get(Dataset, ds_id)
         if not ds:
-            logger.warning("EDA: dataset %s not found", dataset_id)
+            logger.warning("Dataset %s not found", dataset_id)
             return
         try:
             ds.eda_status = "running"
             await db.commit()
+            await pipeline.refresh_dataset(db, ds, introduce=True)
+            await _scan(db, ds)
+            if still_ours():
+                # Last, so the page never says "ready" while parts are still missing.
+                await db.execute(update(Dataset).where(Dataset.id == ds_id).values(eda_status="done"))
+                await db.commit()
+        except pipeline.Superseded:
+            logger.info("Another load of %s took over", dataset_id)
+        except BaseException as exc:
+            # Not only Exceptions: a fault inside a Rust library or a stopped task would leave "running" for ever.
+            logger.exception("Analysis failed for dataset %s", dataset_id)
+            if still_ours():
+                await _failed(ds_id, _reason(exc))
+            if not isinstance(exc, Exception) and not is_panic(exc):
+                raise
 
-            df = await etl_service.load_universal(ds)
-            df, cleaning_report = cleaning_service.clean_dataframe(df)
-            schema_info = etl_service.infer_schema(df)
-            eda_report = eda_service.compute_eda(df)
-            domain = kpi_service.detect_domain([c["name"] for c in schema_info["columns"]])
-            kpis = kpi_service.generate_kpis(df, domain)
 
-            ai_summary = await ai_service.generate_eda_summary(
-                dataset_name=ds.name, eda_report=eda_report, kpis=kpis
-            )
+async def _scan(db: AsyncSession, ds: Dataset) -> None:
+    try:
+        await insights_service.scan_dataset(db, ds)
+    except Exception:
+        logger.exception("First scan failed for dataset %s", ds.id)
+        await db.rollback()
 
-            ds.schema_info = schema_info
-            ds.eda_report = eda_report
-            ds.kpis = kpis
-            ds.cleaning_report = cleaning_report
-            ds.ai_summary = ai_summary
-            ds.row_count = schema_info["row_count"]
-            ds.col_count = schema_info["col_count"]
-            ds.eda_status = "done"
+
+def _reason(exc: BaseException) -> str:
+    if isinstance(exc, DataUnavailable):
+        return str(exc)
+    return INTERRUPTED if isinstance(exc, asyncio.CancelledError) else UNEXPECTED
+
+
+async def _failed(dataset_id: uuid.UUID, reason: str) -> None:
+    # A fresh session, so a broken one cannot stop the status being saved.
+    async with AsyncSessionLocal() as db:
+        ds = await db.get(Dataset, dataset_id)
+        if ds:
+            ds.eda_status, ds.ai_summary = "failed", reason
+            if ds.source_type in insights_service.CONNECTED:
+                ds.source_error = reason
             await db.commit()
-
-            await metrics_service.autogenerate_metrics(
-                db, dataset_id=ds.id, schema_info=schema_info, kpis=kpis
-            )
-            logger.info("EDA done: dataset=%s rows=%s cols=%s", ds.name, ds.row_count, ds.col_count)
-
-        except Exception as exc:
-            logger.exception("EDA failed for dataset %s: %s", dataset_id, exc)
-            try:
-                await db.rollback()
-            except Exception:
-                pass
-            # Fresh session to ensure the failure status write succeeds even after a flush error.
-            async with AsyncSessionLocal() as fresh:
-                ds2 = await fresh.get(Dataset, ds_id)
-                if ds2:
-                    ds2.eda_status = "failed"
-                    await fresh.commit()
-            raise

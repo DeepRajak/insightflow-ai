@@ -1,149 +1,105 @@
 'use client'
 
+import { useMutation } from '@tanstack/react-query'
+import { Search } from 'lucide-react'
 import { useState } from 'react'
-import { motion } from 'framer-motion'
-import { ChevronDown, ChevronUp, Code, Database, Pin, Zap } from 'lucide-react'
-import { toast } from 'sonner'
 
-import { ChartRenderer, DataTable } from '@/components/charts'
-import { usePinQuery } from '@/hooks/use-queries'
-import type { AIQueryResponse } from '@/lib/api'
-import { ApiError } from '@/lib/api'
-import { ConfidenceBadge } from './confidence-badge'
+import { ChartRenderer, coversOf, type ChartConfig } from '@/components/charts'
+import { action } from '@/components/shared/action'
+import { problemText } from '@/hooks/use-datasets'
+import { useStartInvestigation } from '@/hooks/use-investigations'
+import { useQueryHistory } from '@/hooks/use-queries'
+import { useWorkspace } from '@/hooks/use-workspace'
+import { api, type DatasetDetail } from '@/lib/api'
+import { cn, formatMeasure } from '@/lib/utils'
+import { AddToDashboard } from './add-to-dashboard'
+import { Receipt } from './receipt'
 import { SuggestedQuestions } from './suggested-questions'
+import type { Turn } from './types'
 
 interface Props {
-  payload: AIQueryResponse
-  onFollowup: (q: string) => void
-  ts: number
+  turn: Turn & { answer: NonNullable<Turn['answer']> }
+  dataset: DatasetDetail
+  /** Given for the newest answer only: that is the one a follow-up would follow. */
+  onAsk?: (question: string) => void
+  busy?: boolean
 }
 
-export function AssistantMessage({ payload, onFollowup, ts }: Props) {
-  const [sqlOpen, setSqlOpen] = useState(false)
-  const [tableOpen, setTableOpen] = useState(false)
-  const pin = usePinQuery()
+/** The answer, when it is one number. Only as the sentence writes it, so the two can never differ. */
+function theFigure({ result_data: { columns, rows }, insight }: Props['turn']['answer']): string | null {
+  const value = rows.length === 1 && columns.length === 1 ? rows[0][0] : null
+  if (typeof value !== 'number') return null
+  const text = formatMeasure(Math.abs(value))
+  const said = new RegExp(`(?:^|[^\\d.,])([-−]?[$€£¥₹]?${text.replace('.', '\\.')}%?)(?!\\d|[.,]\\d)`).exec(insight ?? '')
+  return said ? said[1] : null
+}
 
-  const {
-    sql,
-    chart_type,
-    chart_config,
-    result_data,
-    insight,
-    followups,
-    confidence,
-    cache_hit,
-    provider,
-    execution_ms,
-    query_id,
-  } = payload
-
-  function handlePin() {
-    pin.mutate(query_id, {
-      onSuccess: () => toast.success('Pinned — find it in dashboards'),
-      onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not pin'),
-    })
-  }
+export function AssistantMessage({ turn, dataset, onAsk, busy }: Props) {
+  const { answer, question } = turn
+  const datasetId = dataset.id
+  const { canEdit } = useWorkspace()
+  const investigate = useStartInvestigation()
+  // Someone may have checked it after it was asked, here or on another page.
+  const history = useQueryHistory(datasetId)
+  const now = history.data?.find((q) => q.id === answer.query_id)
+  const canAdd = canEdit && Boolean(answer.sql) && answer.evidence?.grade !== 'unanswered'
+  // The sentence may arrive after the chart. Its room is kept, so the chart does not jump.
+  const [keepRoom] = useState(turn.state === 'writing')
+  const fetched = useMutation({ mutationFn: () => api.queries.sql({ dataset_id: datasetId, sql: answer.sql }) })
+  const result = fetched.data?.result_data ?? answer.result_data
+  // One figure is already in the sentence, so a chart of it would say nothing.
+  const worthDrawing = result.rows.length > 1 || (result.rows.length === 1 && result.columns.length > 2)
+  const figure = theFigure(answer)
 
   return (
-    <motion.article
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className="space-y-4 border-l-2 border-vermillion bg-paper-card p-5 shadow-[3px_3px_0_rgba(10,10,10,0.06)]"
-    >
-      <header className="flex flex-wrap items-center gap-2">
-        <span className="eyebrow">
-          InsightFlow ·{' '}
-          {new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-        </span>
-        {provider && (
-          <span className="inline-flex items-center gap-1 border border-foreground/20 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            <Database className="h-3 w-3" /> {provider}
-          </span>
+    <div className="space-y-5 border border-ink/25 bg-paper-card p-5 sm:p-7">
+      {figure && <p className="tabular text-5xl font-semibold">{figure}</p>}
+      <div className={cn(keepRoom && 'min-h-[5.25rem]', figure && '!mt-3')}>
+        {turn.state === 'writing' ? (
+          <p className="text-xl text-ink-mute motion-safe:animate-pulse sm:text-2xl">Writing it up</p>
+        ) : (
+          <p className="max-w-3xl whitespace-pre-line break-words text-xl leading-snug sm:text-2xl sm:leading-snug">{answer.insight || 'The query ran. Its result is below.'}</p>
         )}
-        {cache_hit && (
-          <span className="inline-flex items-center gap-1 border border-forest/40 bg-forest/5 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.18em] text-forest">
-            <Zap className="h-3 w-3" /> cache hit
-          </span>
-        )}
-        {execution_ms != null && (
-          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            · {execution_ms}ms
-          </span>
-        )}
-        <ConfidenceBadge confidence={confidence} />
-      </header>
+      </div>
 
-      {/* Insight — the editorial lede */}
-      {insight && (
-        <p className="insight-lede">
-          {insight}
+      {worthDrawing && (
+        <ChartRenderer chartType={answer.chart_type} chartConfig={answer.chart_config as ChartConfig} result={result} covers={coversOf(dataset, answer.sql, answer.evidence)} height={300} bare />
+      )}
+      {answer.result_data.left_out && !fetched.data && (
+        <p className="flex flex-wrap items-center gap-x-4 text-sm text-ink-mute">
+          {fetched.isError ? problemText(fetched.error, 'The rows did not load.') : 'The rows behind this are not kept.'}
+          <button type="button" onClick={() => fetched.mutate()} disabled={fetched.isPending} className={action('small', 'min-h-10')}>
+            {fetched.isPending ? 'Running…' : 'Run the query again'}
+          </button>
         </p>
       )}
 
-      {/* Chart */}
-      {result_data.rows.length > 0 && (
-        <div className="border border-foreground/15 bg-paper p-4">
-          <ChartRenderer
-            chartType={chart_type}
-            chartConfig={chart_config as Record<string, unknown>}
-            result={result_data}
-            height={280}
-            bare
-          />
+      {turn.state !== 'writing' && (
+        <Receipt answer={answer} datasetId={datasetId} verified={now ? Boolean(now.verified_at) : answer.is_verified} />
+      )}
+
+      {turn.state !== 'writing' && (answer.suggest_investigation || canAdd) && (
+        <div className="flex flex-wrap items-center gap-3">
+          {answer.suggest_investigation && (
+            <button
+              type="button"
+              disabled={investigate.isPending}
+              onClick={() => investigate.mutate({ dataset_id: datasetId, question })}
+              className={action('secondary')}
+            >
+              <Search className="h-4 w-4" aria-hidden /> {investigate.isPending ? 'Starting…' : 'Investigate this change'}
+            </button>
+          )}
+          {canAdd && <AddToDashboard queryId={answer.query_id} />}
         </div>
       )}
 
-      {/* Follow-up chips */}
-      {followups?.length > 0 && (
-        <SuggestedQuestions suggestions={followups} onPick={onFollowup} variant="inline" />
+      {onAsk && turn.state !== 'writing' && answer.followups.length > 0 && (
+        <div className="border-t border-ink/20 pt-4">
+          <p className="mb-2.5 text-sm font-medium">You could ask next</p>
+          <SuggestedQuestions questions={answer.followups} onPick={onAsk} disabled={busy} />
+        </div>
       )}
-
-      {/* Toolbar — SQL toggle, table toggle, pin */}
-      <footer className="flex flex-wrap items-center gap-2 border-t border-foreground/10 pt-3">
-        <button
-          type="button"
-          onClick={() => setSqlOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 border border-foreground/20 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.18em] hover:bg-foreground hover:text-background"
-        >
-          <Code className="h-3 w-3" />
-          SQL
-          {sqlOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => setTableOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 border border-foreground/20 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.18em] hover:bg-foreground hover:text-background"
-        >
-          Table · {result_data.rows.length} rows
-          {tableOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-        </button>
-        <button
-          type="button"
-          onClick={handlePin}
-          disabled={pin.isPending}
-          className="ml-auto inline-flex items-center gap-1.5 border border-vermillion px-2 py-1 font-mono text-[10px] uppercase tracking-[0.18em] text-vermillion hover:bg-vermillion hover:text-paper-card disabled:opacity-40"
-        >
-          <Pin className="h-3 w-3" />
-          {pin.isPending ? 'Pinning…' : 'Pin to dashboard'}
-        </button>
-      </footer>
-
-      {sqlOpen && (
-        <motion.pre
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: 'auto' }}
-          className="overflow-x-auto border border-foreground/20 bg-secondary p-3 font-mono text-xs"
-        >
-          {sql}
-        </motion.pre>
-      )}
-
-      {tableOpen && (
-        <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}>
-          <DataTable rows={result_data.rows} columns={result_data.columns} maxHeight={320} pageSize={15} />
-        </motion.div>
-      )}
-    </motion.article>
+    </div>
   )
 }

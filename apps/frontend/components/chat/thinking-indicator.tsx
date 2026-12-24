@@ -1,32 +1,33 @@
 'use client'
 
-/**
- * Thinking indicator — three editorial dots that pulse while the LLM works.
- * Uses the same square aesthetic as everything else, not generic spinners.
- */
-import { motion } from 'framer-motion'
+import { useEffect, useState } from 'react'
 
-export function ThinkingIndicator() {
+/** What can truthfully be said at this point. The server does not report steps, so none are claimed. */
+function words(seconds: number): string {
+  if (seconds < 12) return 'Writing a query for this, running it on your rows, and checking the figures.'
+  if (seconds < 30) return 'Still working. Most answers take under 10 seconds, but a query that has to be corrected takes longer.'
+  return 'This is slow. The server may have been asleep, or the AI service is busy. You can keep waiting or stop.'
+}
+
+/** Not announced to screen readers: the chat has one place for that, and a counter would never stop talking. */
+export function ThinkingIndicator({ since }: { since: number }) {
+  const [now, setNow] = useState(since)
+  useEffect(() => {
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [since])
+  const seconds = Math.max(0, Math.floor((now - since) / 1000))
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="flex items-center gap-3 border-l-2 border-vermillion bg-paper-soft px-4 py-3"
-    >
-      <span className="eyebrow">Composing</span>
-      <div className="flex items-center gap-1">
-        {[0, 1, 2].map((i) => (
-          <motion.span
-            key={i}
-            className="block h-1.5 w-1.5 bg-vermillion"
-            animate={{ opacity: [0.3, 1, 0.3] }}
-            transition={{ duration: 1.2, repeat: Infinity, delay: i * 0.2 }}
-          />
-        ))}
+    <div className="min-h-40 border border-ink/25 bg-paper-card p-5 sm:p-7">
+      <div className="flex items-baseline justify-between gap-6">
+        <p className="max-w-xl leading-relaxed text-ink-mute">{words(seconds)}</p>
+        <p className="tabular shrink-0 text-sm text-ink-mute">{seconds} s</p>
       </div>
-      <span className="font-serif text-sm italic text-muted-foreground">
-        querying the dataset…
-      </span>
-    </motion.div>
+      <div aria-hidden className="mt-5 space-y-3 motion-safe:animate-pulse">
+        <div className="h-4 w-4/5 bg-ink/10" />
+        <div className="h-4 w-1/2 bg-ink/10" />
+      </div>
+    </div>
   )
 }

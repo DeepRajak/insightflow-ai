@@ -7,7 +7,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from app.config import settings
-from app.models import Base  # noqa: F401  — imports all models for autogen
+from app.models import Base  # the package imports every model, which autogenerate needs
 
 config = context.config
 if config.config_file_name:
@@ -19,7 +19,6 @@ _sync_url = settings.SYNC_DATABASE_URL or settings.DATABASE_URL.replace(
     "postgresql+asyncpg://", "postgresql+psycopg://"
 ).replace("ssl=require", "sslmode=require")
 
-config.set_main_option("sqlalchemy.url", _sync_url)
 target_metadata = Base.metadata
 
 

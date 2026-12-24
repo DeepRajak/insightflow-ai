@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ name }}</title>
+  <style>
+    @font-face { font-family: "Report Text"; src: url("fonts/text-regular.ttf"); font-weight: 400; }
+    @font-face { font-family: "Report Text"; src: url("fonts/text-bold.ttf"); font-weight: 700; }
+    @font-face { font-family: "Report Display"; src: url("fonts/display.ttf"); font-weight: 700; }
+
+    /* DejaVu has what these two lack: the rupee sign, Greek, Cyrillic. */
+    /* Printed on white: a tinted page wastes ink. Red marks what changed, and little else. */
+    @page {
+      size: A4;
+      margin: 20mm 18mm;
+      @bottom-left { content: string(name); width: 80%; font: 8.5pt "Report Text", "DejaVu Sans", sans-serif; color: #605A4D; }
+      @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8.5pt "Report Text", "DejaVu Sans", sans-serif; color: #605A4D; }
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 10.5pt/1.5 "Report Text", "DejaVu Sans", Arial, sans-serif; color: #0A0A0A; overflow-wrap: anywhere; }
+    h1, h2, h3 { font-family: "Report Display", "DejaVu Sans", "Arial Narrow", sans-serif; font-weight: 700; margin: 0; break-after: avoid; }
+    h1 { font-size: 38pt; line-height: 1; }
+    h1.long { font-size: 27pt; line-height: 1.05; }
+    h1.longer { font-size: 20pt; line-height: 1.1; }
+    h2 { font-size: 20pt; line-height: 1.1; margin-bottom: 8pt; }
+    h3 { font-size: 13pt; line-height: 1.2; }
+    p { margin: 0 0 7pt; max-width: 145mm; orphans: 3; widows: 3; }
+    h2 + p { break-after: avoid; }
+    a { color: inherit; }
+    section { margin-top: 26pt; }
+    .quiet { color: #605A4D; }
+    .note { font-size: 9pt; color: #605A4D; }
+    table + .note { margin-top: 5pt; }
+    .changed { color: #D2391E; font-weight: 700; }
+
+    header { border-bottom: 1.5pt solid #0A0A0A; padding-bottom: 14pt; string-set: name attr(data-name); }
+    header .brand { font: 700 13pt "Report Display", "DejaVu Sans", "Arial Narrow", sans-serif; margin-bottom: 24pt; }
+    header .about { margin: 10pt 0 0; }
+
+    table { width: 100%; border-collapse: collapse; }
+    caption, th { text-align: left; }
+    th { font-weight: 700; border-bottom: 1pt solid #0A0A0A; vertical-align: bottom; }
+    th, td { padding: 4pt 8pt 4pt 0; }
+    th:last-child, td:last-child { padding-right: 0; }
+    td { border-bottom: .5pt solid #DDD8CD; vertical-align: top; }
+    tr { break-inside: avoid; }
+    table .number { text-align: right; font-variant-numeric: tabular-nums; }
+    table.small { font-size: 8.5pt; line-height: 1.35; }
+    table.narrow { width: 55%; }
+    table .short { white-space: nowrap; }
+
+    table.figures td { width: 28%; padding: 7pt 10pt 7pt 0; vertical-align: baseline; }
+    table.figures td.value { width: 22%; padding-right: 18pt; text-align: right; font: 700 14pt "Report Display", "DejaVu Sans", "Arial Narrow", sans-serif; }
+    table.figures td.value:last-child { padding-right: 0; }
+    table.figures td.words { font: 10.5pt/1.5 "Report Text", "DejaVu Sans", Arial, sans-serif; white-space: nowrap; }
+    {% block style %}{% endblock %}
+  </style>
+</head>
+<body>
+<header data-name="{{ name|truncate(90) }}">
+  <div class="brand">InsightFlow</div>
+  <h1{% if name|length > 110 %} class="longer"{% elif name|length > 45 %} class="long"{% endif %}>{{ name }}</h1>
+  <p class="about">{% block about %}{% endblock %}</p>
+</header>
+{% block content %}{% endblock %}
+</body>
+</html>

@@ -4,8 +4,7 @@ Revision ID: 0001
 Revises:
 Create Date: 2026-05-18 00:00:00
 
-Embedding dimension = 768 (Profile B / Google text-embedding-004).
-For Profile A flip to 1536 in a separate backfill migration.
+The embeddings have 768 dimensions, the size of Google's text-embedding-004.
 """
 from __future__ import annotations
 

@@ -1,0 +1,167 @@
+/*
+ * The pinned investigation. Default: a tall track with a sticky stage and one step at a time.
+ * Reduced motion, no JavaScript and print: the same markup as an ordinary article with a drawing per step.
+ */
+.story-track { position: relative; height: calc(100svh + var(--screens) * 100svh); }
+.story-hero { position: absolute; inset: 0 0 auto; height: 100svh; z-index: 20; pointer-events: none; }
+.story-hero a { pointer-events: auto; }
+.story-pin { position: sticky; top: 0; height: 100svh; overflow: hidden; overflow: clip; }
+.story-canvas { position: absolute; inset: 0; opacity: 0; transition: opacity 400ms ease-out; }
+.story-pin[data-live="true"] .story-canvas { opacity: 1; }
+
+/*
+ * The hero picture, placed exactly where the 3D camera puts the scene (WIDE[0] and TALL[0] in choreography.ts),
+ * so the scene can take over without a jump. --u is a thousand units of the picture.
+ */
+.story-still {
+  --u: min(100svh, 66.67vw);
+  position: absolute;
+  left: calc(70% - 1.7 * var(--u));
+  top: calc(67% - 0.72 * var(--u));
+  width: calc(2.6 * var(--u));
+  height: calc(1.16 * var(--u));
+  transition: opacity 300ms ease-out;
+}
+.story-still[data-on="false"], .story-pin[data-live="true"] .story-still { opacity: 0; }
+/* Once the scene covers the picture there is nothing to fade: hiding it late avoids a flash of bare paper. */
+.story-pin[data-live="true"] .story-still { transition-delay: 350ms; }
+
+.story-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+  padding: 0.3rem 0.55rem 0.35rem;
+  background: #FFFEFB;
+  border: 1px solid #0A0A0A;
+  color: #0A0A0A;
+  line-height: 1.15;
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+.story-label[data-on="true"] { opacity: 1; }
+.story-label b { font-weight: 600; font-size: 1.0625rem; font-variant-numeric: tabular-nums; }
+.story-label span { font-size: 0.8125rem; color: #3D392F; }
+.story-label[data-red] { background: #A82C18; border-color: #A82C18; color: #FFFEFB; }
+.story-label[data-red] span { color: #FFFEFB; }
+/* On the picture the label stands in shares of the picture, and lands with the red block. */
+.story-still-label {
+  left: calc((1.7 + var(--x)) / 2.6 * 100%);
+  top: calc((0.72 + var(--y)) / 1.16 * 100%);
+  transform: translate(-50%, -100%);
+  animation: story-label-in 250ms ease-out 1.25s backwards;
+}
+.story-still-label[data-frame="tall"] { display: none; }
+@keyframes story-label-in { from { opacity: 0; } }
+
+.story-steps { position: absolute; inset: 0; }
+.story-words, .story-drawing { position: absolute; opacity: 0; }
+.story-words { transform: translateY(14px); transition: opacity 160ms ease-in, transform 160ms ease-in; }
+[data-active="true"] > .story-words {
+  opacity: 1;
+  transform: none;
+  transition: opacity 420ms ease-out 170ms, transform 420ms cubic-bezier(0.22, 1, 0.36, 1) 170ms;
+}
+.story-part { transition: color 250ms ease-out; }
+.story-part[data-on="false"] { color: #605A4D; }
+.story-drawing { inset: 47% 1.5rem 5rem; transition: opacity 250ms ease-out; }
+[data-active="true"] > .story-drawing { opacity: 1; }
+.story-view { position: absolute; inset: 0; opacity: 0; transition: opacity 250ms ease-out; }
+.story-view[data-on="true"] { opacity: 1; }
+.story-pin[data-live="true"] .story-drawing { opacity: 0; }
+.story-ruler { transition: opacity 250ms ease-out, visibility 250ms; }
+.story-ruler[data-on="false"] { opacity: 0; visibility: hidden; }
+.story-note {
+  position: absolute;
+  bottom: 0.75rem;
+  right: 1.5rem;
+  padding-inline: 0.375rem;
+  background: hsl(var(--background));
+  font-size: 0.875rem;
+  color: #605A4D;
+  pointer-events: none;
+  transition: bottom 300ms;
+}
+.story-note[data-on="true"] { bottom: 68px; }
+
+@media (min-width: 768px) {
+  .story-drawing { inset: 24% 2.5rem 5rem 44%; }
+}
+@media (max-width: 767px) {
+  .story-still {
+    --u: min(100svh, 217vw);
+    left: calc(50% - 0.56 * var(--u));
+    top: calc(80.5% - 0.82 * var(--u));
+    width: calc(1.12 * var(--u));
+    height: calc(1.12 * var(--u));
+  }
+  .story-label { padding: 0.2rem 0.35rem 0.25rem; }
+  .story-label b { font-size: 0.8125rem; }
+  .story-still-label { left: calc((0.56 + var(--x)) / 1.12 * 100%); top: calc((0.82 + var(--y)) / 1.12 * 100%); }
+  .story-still-label[data-frame="wide"] { display: none; }
+  .story-still-label[data-frame="tall"] { display: flex; }
+}
+/* Short phones: SHORT_PHONE and SHORT_BACK in choreography.ts. */
+@media (max-width: 767px) and (min-aspect-ratio: 13/25) {
+  .story-still { --u: calc(100svh / 1.45); top: calc(85.5% - 0.82 * var(--u)); }
+  .story-hero > .container { padding-top: 4.5rem; }
+  .story-hero h1 { font-size: 2.6rem; }
+}
+
+/* Short windows: tighten the longest caption so it clears the step ruler. */
+@media (min-width: 768px) and (max-height: 760px) {
+  .story-words { top: 84px; }
+  .story-checks { margin-top: 1rem; }
+  .story-checks > div { padding-block: 0.3rem; font-size: 0.875rem; }
+}
+@media (min-width: 768px) and (max-height: 540px) {
+  .story-words h2 { font-size: 1.75rem; }
+  .story-words p { margin-top: 0.5rem; font-size: 0.9375rem; line-height: 1.45; }
+  .story-checks > div { display: flex; }
+}
+
+@media (prefers-reduced-motion: reduce), (scripting: none), print {
+  .story-track { height: auto; }
+  .story-hero, .story-pin, .story-steps, .story-words { position: relative; inset: auto; height: auto; }
+  .story-pin { overflow: visible; }
+  .story-canvas, .story-ruler { display: none; }
+  /* The menu links here. Its scroll position is an inline style meant for the pinned track. */
+  .story-track .story-marker { position: static; }
+  .story-still { position: relative; inset: auto; width: 100%; height: auto; margin-top: 2rem; }
+  .story-pin[data-live] .story-still { opacity: 1; }
+  .story-steps { display: grid; gap: 4rem; padding-block: 4rem; }
+  .story-steps > li { display: grid; align-items: center; gap: 2rem; }
+  .story-pin .story-words, .story-pin .story-drawing { opacity: 1; transform: none; transition: none; }
+  .story-pin .story-drawing { position: static; display: flex; gap: 1.5rem; height: min(60vh, 28rem); padding-inline: 1.5rem; }
+  .story-pin .story-view { position: static; flex: 1; min-width: 0; opacity: 1; transition: none; }
+  .story-part[data-on] { color: inherit; }
+  .story-note { position: static; padding-inline: 1.5rem; }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce), (min-width: 768px) and (scripting: none) {
+  .story-steps > li { grid-template-columns: 1fr 1fr; }
+  .story-words > div { width: auto; }
+}
+
+/* A thread from a figure to its query draws itself once. */
+.evidence-thread { stroke-dasharray: 1; animation: evidence-thread 550ms cubic-bezier(0.3, 0, 0.2, 1); }
+@keyframes evidence-thread { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* A draft being checked: held for a moment while its figures are blanked out and answered. */
+.check-track { --sheet: min(100svh, 42rem); position: relative; min-height: calc(var(--sheet) + 30vh); }
+.check-pin { position: sticky; top: calc((100svh - var(--sheet)) / 2); min-height: var(--sheet); }
+/* On a phone the three steps take turns in one place, so the draft stays on the screen beside them. */
+@media (max-width: 1023px) {
+  .check-steps { display: grid; }
+  .check-steps > li { grid-area: 1 / 1; transition: opacity 250ms ease-out; }
+  .check-steps > li[data-on="false"] { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce), (scripting: none), print {
+  .check-track { min-height: 0; }
+  .check-pin { position: static; min-height: 0; }
+  .check-steps { display: grid; gap: 1.25rem; }
+  .check-steps > li { grid-area: auto; }
+  .check-steps > li[data-on] { opacity: 1; color: inherit; }
+}
