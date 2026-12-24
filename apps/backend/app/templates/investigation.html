@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% import "tables.html" as tables %}
+{% macro refs(ids) %}{% for id in ids %} <a class="ref" href="#{{ id }}">{{ id }}</a>{% endfor %}{% endmacro %}
+
+{% block style %}
+    .verdict { margin-top: 14pt; }
+    .stamp { display: inline-block; border: 1.5pt solid #605A4D; color: #605A4D; padding: 3pt 9pt; margin-bottom: 6pt; font: 700 15pt "Report Display", "DejaVu Sans", "Arial Narrow", sans-serif; }
+    .stamp.solid { border-color: #D2391E; color: #A82C18; }
+    .verdict p { margin: 0; }
+    .ref { font-size: 8pt; border: .5pt solid #605A4D; padding: 0 3pt; text-decoration: none; }
+    .story p, .outcome p { font-size: 11.5pt; }
+    .story p.note, .outcome p.note { font-size: 9pt; }
+    .outcome { break-inside: avoid; }
+    .outcome p { white-space: pre-line; }
+
+    table.columns { table-layout: fixed; break-inside: avoid; }
+    table.columns td { border: 0; padding: 0 2pt; text-align: center; font-size: 8pt; line-height: 1.3; }
+    table.columns td.bar { height: 95pt; vertical-align: bottom; border-bottom: 1pt solid #0A0A0A; }
+    table.columns .fill { background: #55524C; }
+    table.columns .changed .fill { background: #D2391E; }
+
+    table.split { table-layout: fixed; margin-bottom: 16pt; }
+    table.split caption { padding-bottom: 4pt; color: #605A4D; }
+    table.split .fill { height: 9pt; margin-top: 2pt; background: #8A8375; }
+    table.split .changed .fill { background: #D2391E; }
+    table.split tr.changed td { color: #0A0A0A; }
+
+    .check { break-inside: avoid; border-top: .5pt solid #BDB6A8; padding: 7pt 0; }
+    .check .mark { float: right; margin-left: 10pt; color: #605A4D; }
+    .check .mark.warn { color: #D2391E; font-weight: 700; }
+    .check h3 { font: 700 10.5pt/1.5 "Report Text", "DejaVu Sans", Arial, sans-serif; }
+    .check p { margin: 0; color: #605A4D; }
+
+    .receipt { margin-top: 16pt; border-top: .5pt solid #0A0A0A; padding-top: 7pt; }
+    .receipt h3 { font: 700 10.5pt/1.4 "Report Text", "DejaVu Sans", Arial, sans-serif; }
+    .receipt h3 .id { display: inline-block; width: 26pt; }
+    pre { margin: 5pt 0 7pt; padding: 7pt 9pt; background: #F2EFE9; font: 8pt/1.45 "DejaVu Sans Mono", Consolas, monospace; white-space: pre-wrap; box-decoration-break: clone; }
+    ol { margin: 0 0 9pt; padding-left: 16pt; }
+    ul.also { margin: 0; padding: 0; list-style: none; columns: 2; column-gap: 18pt; font-size: 9pt; }
+    ul.also li { break-inside: avoid; padding-left: 26pt; text-indent: -26pt; }
+    ul.also .id { display: inline-block; width: 26pt; text-indent: 0; }
+    li { margin-bottom: 4pt; }
+{% endblock %}
+
+{% block about %}
+    From {{ dataset_name }}{% if when %}, worked out on {{ when }}{% endif %}.
+    {% if data_date %}{{ data_date }}.{% endif %}
+    {% if asked %}The question was: {{ asked }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="verdict">
+  <span class="stamp {{ verdict.key }}">{{ verdict.label }}</span>
+  <p class="quiet">{{ verdict.meaning }}</p>
+</div>
+
+{% if outcome %}
+<section class="outcome">
+  <h2>What it turned out to be</h2>
+  <p>{{ outcome }}</p>
+  <p class="note">{{ outcome_note }}</p>
+</section>
+{% endif %}
+
+<section class="story">
+  {% if story.headline != name %}<h2>{{ story.headline }}</h2>{% endif %}
+  {% for p in story.paragraphs %}
+  <p>{{ p.text }}{{ refs(p.evidence) }}</p>
+  {% if p.source == 'ai' %}<p class="note">Added by AI. Its figures match {{ p.evidence|join(', ') }}.</p>{% endif %}
+  {% endfor %}
+  <p class="note">Each number after a sentence is the receipt it came from. They are at the end.</p>
+</section>
+
+<section>
+  {{ tables.figures(figures) }}
+</section>
+
+{% if columns %}
+<section>
+  <h2>Over time</h2>
+  <p class="quiet">{{ scope.metric_label }}, the last {{ columns|length }} {{ scope.grain }}s up to the one in question, in red.</p>
+  <table class="columns">
+    <tr>{% for c in columns %}<td class="bar{% if c.changed %} changed{% endif %}">{{ c.value }}<div class="fill" style="height: {{ (c.height * 0.8)|round(1) }}pt"></div></td>{% endfor %}</tr>
+    <tr>{% for c in columns %}<td{% if c.changed %} class="changed"{% endif %}>{{ c.label }}</td>{% endfor %}</tr>
+  </table>
+</section>
+{% endif %}
+
+{% if splits %}
+<section>
+  <h2>Where the change sits</h2>
+  <p class="quiet">
+    The same change, split up. A longer bar carries more of it.
+    {% if splits|map(attribute='rows')|sum(start=[])|selectattr('changed')|list %}Red marks the part the finding is about.{% endif %}
+  </p>
+  {% for s in splits %}
+  <table class="split small">
+    <caption>{{ s.title }}{{ refs([s.evidence]) }}</caption>
+    <thead><tr>
+      <th style="width: 24%">{{ s.label }}</th><th style="width: 24%"></th>
+      <th class="number" style="width: 14%">Change</th><th class="number">Before and after</th>
+      <th class="number" style="width: 12%">Percent</th>
+    </tr></thead>
+    <tbody>
+      {% for r in s.rows %}
+      <tr{% if r.changed %} class="changed"{% endif %}>
+        <td>{{ r.name }}</td>
+        <td><div class="fill" style="width: {{ r.width }}%"></div></td>
+        <td class="number">{{ r.change }}</td>
+        <td class="number">{% if r.before %}{{ r.before }} to {{ r.after }}{% endif %}</td>
+        <td class="number">{{ r.percent }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if checks %}
+<section>
+  <h2>Trying to prove it wrong</h2>
+  <p class="quiet">Most surprising figures have a dull explanation, so each of these was tested. {{ clean }} of {{ checks|length }} came back clean.</p>
+  {% for c in checks %}
+  <div class="check">
+    <span class="mark {{ c.status }}">{{ c.mark }}</span>
+    <h3>{{ c.title }}</h3>
+    <p>{{ c.detail }}{% if c.evidence %}{{ refs([c.evidence]) }}{% endif %}</p>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if other %}
+<section>
+  <h2>Would another analyst agree?</h2>
+  <p class="quiet">
+    A different analyst could fairly compare with another period, leave out the largest records, or use a daily average.
+    This is the change{% if other.subject %} for {{ other.subject }}{% endif %} worked out each of those ways.
+  </p>
+  <p><strong>{% if other.agree == other.total %}All {{ other.total }} point the same way.{% else %}{{ other.agree }} of {{ other.total }} point the same way.{% endif %}</strong></p>
+  <table class="small">
+    <thead><tr><th>Compared with</th><th>Which records</th><th>Counted as</th><th class="number">Change</th><th>Same direction</th><th>Receipt</th></tr></thead>
+    <tbody>
+      {% for w in other.rows %}
+      <tr>
+        <td>{{ w.baseline }}</td><td>{{ w.records }}</td><td>{{ w.basis }}</td><td class="number">{{ w.change }}</td>
+        <td{% if not w.agrees %} class="changed"{% endif %}>{{ 'Yes' if w.agrees else 'No' }}</td><td>{{ refs([w.evidence]) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if story.next_steps %}
+<section>
+  <h2>What to check next</h2>
+  <ol>{% for step in story.next_steps %}<li>{{ step }}</li>{% endfor %}</ol>
+  <p class="note">The data shows where a change sits. It cannot show why it happened, so these are places to look.</p>
+</section>
+{% endif %}
+
+<section>
+  <h2>Receipts</h2>
+  <p class="quiet">{% if also %}The queries this write-up rests on, with their results.{% else %}Every query that was run, with its result.{% endif %} They read one table, called data.</p>
+  {% for e in receipts %}
+  <div class="receipt" id="{{ e.id }}">
+    <h3><span class="id">{{ e.id }}</span>{{ e.title }}</h3>
+    {% if e.by_ai %}<p class="note">Asked by AI, answered by SQL</p>{% endif %}
+    {% if e.sql %}<pre>{{ e.sql }}</pre>{% endif %}
+    {{ tables.rows(e.columns, e.rows) }}
+    {% if e.note %}<p class="note">{{ e.note }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+{% if also %}
+<section>
+  <h2>Also looked at</h2>
+  <p class="quiet">
+    Run along the way. Nothing in the write-up rests on {{ 'it' if also|length == 1 else 'them' }}.
+    The {{ 'query is' if also|length == 1 else 'queries are' }} on the page of this investigation in InsightFlow.
+  </p>
+  <ul class="also">{% for e in also %}<li><span class="id">{{ e.id }}</span>{{ e.title }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

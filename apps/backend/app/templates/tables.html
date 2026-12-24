@@ -1,0 +1,24 @@
+{% macro figures(items) %}
+<table class="figures">
+  {% for pair in items|batch(2) %}
+  <tr>
+    {% for f in pair %}<td>{{ f.label[:1]|upper }}{{ f.label[1:] }}</td><td class="value{% if f.value|length > 14 %} words{% endif %}">{{ f.value }}</td>{% endfor %}
+    {% if pair|length == 1 %}<td style="border: 0"></td><td style="border: 0"></td>{% endif %}
+  </tr>
+  {% endfor %}
+</table>
+{% endmacro %}
+
+{# Only long text may break: 90 printed as 9 above 0 would read as another number. #}
+{% macro kind(number, text) %}{% if number %}number {% endif %}{% if text|length <= 14 %}short{% endif %}{% endmacro %}
+
+{% macro rows(columns, rows) %}
+<table class="small{% if columns|length < 4 %} narrow{% endif %}">
+  <thead><tr>{% for c in columns %}<th class="{{ kind(c.number, c.name) }}">{{ c.name }}</th>{% endfor %}</tr></thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>{% for cell in row %}<td class="{{ kind(columns[loop.index0].number, cell) }}">{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}

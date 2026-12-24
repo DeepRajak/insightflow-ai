@@ -1,34 +1,32 @@
 'use client'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ThemeProvider } from 'next-themes'
+import dynamic from 'next/dynamic'
 import { useState } from 'react'
-import { GoogleOAuthProvider } from '@react-oauth/google'
-import { Toaster } from '@/components/ui/sonner'
+import { ApiError } from '@/lib/api'
 
-const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || ''
+// This wraps the public pages too, so it stays small. Messages load after the page is up.
+const Toaster = dynamic(() => import('@/components/ui/sonner').then((m) => m.Toaster), { ssr: false })
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [qc] = useState(
     () =>
       new QueryClient({
-        defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
+        defaultOptions: {
+          queries: {
+            staleTime: 30_000,
+            refetchOnWindowFocus: false,
+            // "Not found" and "not allowed" stay true however often we ask. Only a server in trouble may recover.
+            retry: (failures, error) => !(error instanceof ApiError && error.status < 500) && failures < 2,
+          },
+        },
       }),
   )
 
-  const inner = (
-    <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>
-      <QueryClientProvider client={qc}>
-        {children}
-        <Toaster />
-      </QueryClientProvider>
-    </ThemeProvider>
-  )
-
-  // Only mount GoogleOAuthProvider when configured — empty client_id throws
-  return GOOGLE_CLIENT_ID ? (
-    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>{inner}</GoogleOAuthProvider>
-  ) : (
-    inner
+  return (
+    <QueryClientProvider client={qc}>
+      {children}
+      <Toaster />
+    </QueryClientProvider>
   )
 }

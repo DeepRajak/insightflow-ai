@@ -1,0 +1,21 @@
+name: Something is wrong
+description: A wrong figure, an error, or a page that does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it again
+      description: For a wrong figure, add the query from "See the query" and a few made-up rows. No real customer data, please.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Browser, or how you run it

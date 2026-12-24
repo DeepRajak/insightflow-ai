@@ -1,94 +1,40 @@
 import Link from "next/link"
-import { Github, Twitter, Mail } from "lucide-react"
+import { REPO_URL } from "@/lib/site"
+import { Byline } from "./byline"
 
-const SECTIONS = [
-  {
-    title: "Publication",
-    links: [
-      { href: "#analysis", label: "Analysis" },
-      { href: "#method", label: "Method" },
-      { href: "#voices", label: "Voices" },
-      { href: "#subscriptions", label: "Subscriptions" },
-    ],
-  },
-  {
-    title: "Resources",
-    links: [
-      { href: "#", label: "Documentation" },
-      { href: "#", label: "MCP guide" },
-      { href: "#", label: "Changelog" },
-      { href: "#faq", label: "Index of Q&A" },
-    ],
-  },
-  {
-    title: "Masthead",
-    links: [
-      { href: "#", label: "About" },
-      { href: "#", label: "Privacy" },
-      { href: "#", label: "Terms" },
-      { href: "mailto:hello@insightflow.ai", label: "Letters to the editor" },
-    ],
-  },
+const LINKS = [
+  { href: "/#notice", label: "How it works" },
+  { href: "/#documents", label: "Check a report" },
+  { href: "/accuracy", label: "Accuracy" },
+  { href: "/example", label: "Example" },
+  { href: "/#faq", label: "Questions" },
+  { href: "/login", label: "Sign in" },
+  ...(REPO_URL ? [{ href: REPO_URL, label: "Code" }] : []),
 ]
 
+const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+
+/** The foot of every public page. */
 export function FooterSection() {
   return (
-    <footer className="relative border-t border-foreground/20 bg-background">
-      <div className="container grid gap-12 py-16 md:grid-cols-12 md:gap-8">
-        <div className="md:col-span-4">
-          <Link href="/" className="font-serif text-3xl font-medium tracking-tightest">
-            Insight<span className="italic text-vermillion">Flow</span>
-          </Link>
-          <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            A weekly publication for people who ask their data questions.
-          </p>
-          <p className="mt-6 max-w-sm text-sm italic leading-relaxed text-foreground/70">
-            Free forever on the bootstrap profile. Self-host or run on Neon · Upstash · R2 ·
-            Gemini AI Studio. No credit card.
-          </p>
-          <div className="mt-6 flex gap-2">
-            {[
-              { href: "#", Icon: Github, label: "GitHub" },
-              { href: "#", Icon: Twitter, label: "Twitter" },
-              { href: "mailto:hello@insightflow.ai", Icon: Mail, label: "Email" },
-            ].map(({ href, Icon, label }) => (
-              <a
-                key={label}
-                href={href}
-                aria-label={label}
-                className="grid h-9 w-9 place-items-center border border-foreground/30 text-foreground/70 transition-colors hover:border-foreground hover:bg-foreground hover:text-background"
-              >
-                <Icon className="h-4 w-4" />
-              </a>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-8 md:col-span-8 md:grid-cols-3">
-          {SECTIONS.map((s) => (
-            <div key={s.title}>
-              <h3 className="eyebrow">{s.title}</h3>
-              <ul className="mt-4 space-y-2">
-                {s.links.map((l) => (
-                  <li key={l.label}>
-                    <Link href={l.href} className="link text-sm text-foreground/80 hover:text-foreground">
-                      {l.label}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
+    <footer className="border-t border-ink bg-background">
+      <div className="container flex flex-col gap-6 pb-6 pt-10 md:flex-row md:items-baseline md:justify-between md:gap-8">
+        <Link href="/" className={`heading-display text-3xl ${FOCUS}`}>
+          InsightFlow
+        </Link>
+        <ul className="flex flex-wrap gap-x-7 gap-y-1">
+          {LINKS.map((l) => (
+            <li key={l.href}>
+              <Link href={l.href} className={`inline-block py-2 underline decoration-transparent underline-offset-[6px] hover:decoration-ink ${FOCUS}`}>
+                {l.label}
+              </Link>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
-
-      <div className="border-t border-foreground/20">
-        <div className="container flex flex-wrap items-center justify-between gap-2 py-5 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-          <span>© {new Date().getFullYear()} InsightFlow Publishing Co.</span>
-          <span className="tabular">
-            Vol. I · Nº 01 · MMXXVI — Built with Next.js · FastAPI · Polars · DuckDB · pgvector · Gemini
-          </span>
-        </div>
+      <div className="container flex flex-wrap items-baseline justify-between gap-x-10 gap-y-2 pb-8 text-sm text-ink-mute">
+        <p>MIT licensed. The figures on these pages come from a made-up shop.</p>
+        <Byline className="[&_a]:inline-block [&_a]:py-1.5 [&_a]:text-ink [&_a]:decoration-ink/40 [&_a:focus-visible]:outline-ink [&_a:hover]:decoration-ink" />
       </div>
     </footer>
   )

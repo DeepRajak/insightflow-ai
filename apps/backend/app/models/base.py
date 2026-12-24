@@ -13,6 +13,6 @@ class Base(DeclarativeBase):
     pass
 
 
-# Use this everywhere a model column was previously typed `JSONB`.
+# Use this for every JSON column.
 # At table-create time: Postgres → JSONB; everything else → JSON.
 JsonType = JSON().with_variant(JSONB(), "postgresql")

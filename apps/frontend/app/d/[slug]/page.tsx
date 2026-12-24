@@ -1,115 +1,105 @@
 'use client'
 
-/**
- * Public dashboard view — no auth, no editing.
- *
- * Renders the same widgets as the authenticated builder but read-only,
- * with a small "Powered by InsightFlow" footer link.
- */
-import { use } from 'react'
-import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
-import { motion } from 'framer-motion'
-import { Sparkles } from 'lucide-react'
+import Link from 'next/link'
+import { use, useMemo } from 'react'
 
-import { DashboardCanvas, genId, type Widget } from '@/components/dashboard'
-import { api } from '@/lib/api'
+import { Board, BoardHolder } from '@/components/dashboard/board'
+import { dataDate, longDay, oldestDate } from '@/components/dashboard/dates'
+import { contentOf, isBlankNote, readWidgets } from '@/components/dashboard/types'
+import { useTitle } from '@/components/dashboard/use-title'
+import { Plain } from '@/components/landing/plain-page'
+import { action } from '@/components/shared/action'
+import { WakingNotice } from '@/components/shared/waking'
+import { api, ApiError, type PublicDashboard } from '@/lib/api'
 
-export default function PublicDashboardPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>
-}) {
+export default function PublicDashboardPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params)
-  const { data, isLoading, error } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ['public-dashboard', slug],
     queryFn: () => api.publicDashboards.get(slug),
   })
+  useTitle(data?.name)
 
-  if (isLoading) {
+  if (!data && error instanceof ApiError && error.status === 404) {
     return (
-      <div className="container py-16">
-        <div className="h-12 w-1/2 animate-pulse bg-foreground/10" />
-        <div className="mt-8 h-96 animate-pulse border border-foreground/10 bg-paper-soft" />
-      </div>
+      <Plain title="This link has been closed." text="It reached its end date, or whoever sent it stopped sharing. Ask them for a new one. If you copied the address by hand, check that all of it is there.">
+        <Link href="/example" className={action('primary')}>See an example</Link>
+        <Link href="/" className={action('secondary')}>What is InsightFlow?</Link>
+      </Plain>
     )
   }
-
-  if (error || !data) {
-    return (
-      <div className="container py-16 text-center">
-        <span className="eyebrow">404</span>
-        <h1 className="heading-section mt-2 text-5xl leading-heading">
-          Dashboard not found
-        </h1>
-        <p className="mt-3 font-serif text-base italic text-muted-foreground">
-          This dashboard may be private or the link may be outdated.
-        </p>
-        <Link
-          href="/"
-          className="mt-8 inline-flex items-center gap-2 border border-foreground bg-foreground px-5 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-background hover:bg-vermillion hover:border-vermillion"
-        >
-          Visit InsightFlow →
-        </Link>
-      </div>
-    )
-  }
-
-  // Hydrate server widget format → local Widget shape with default sizes
-  const widgets: Widget[] = (data.widgets ?? []).map((w) => ({
-    ...(w as object),
-    id: (w as { id?: string }).id ?? genId(),
-    size: (w as { size?: number }).size ?? 6,
-  })) as Widget[]
-
   return (
-    <div className="min-h-screen bg-background">
-      {/* Masthead */}
-      <header className="border-b border-foreground/20 bg-paper-soft">
-        <div className="container py-8">
-          <div className="flex items-center justify-between">
-            <Link
-              href="/"
-              className="heading-display flex items-center gap-2 text-xl"
-            >
-              <span className="grid h-6 w-6 place-items-center bg-vermillion text-paper-card">
-                <Sparkles className="h-3 w-3" />
-              </span>
-              Insight<span className="italic text-vermillion">Flow</span>
-            </Link>
-            <span className="eyebrow">Public dashboard</span>
-          </div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4 }}
-            className="mt-6"
-          >
-            <h1 className="heading-display text-5xl leading-heading sm:text-6xl">
-              {data.name}
-            </h1>
-            <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-              {widgets.length} widgets · published {new Date(data.created_at).toLocaleDateString()}
-            </p>
-          </motion.div>
+    <div className="flex min-h-screen flex-col bg-background">
+      <header className="sticky top-0 z-30 border-b-2 border-ink bg-background/95 backdrop-blur">
+        <div className="container flex h-16 items-center justify-between gap-6">
+          <Link href="/" className="heading-display text-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink sm:text-3xl">InsightFlow</Link>
+          <span className="text-right text-sm text-ink-mute">Shared with you, read only</span>
         </div>
       </header>
-
-      {/* Canvas (read-only) */}
-      <main className="container py-10">
-        <DashboardCanvas widgets={widgets} onChange={() => {}} editable={false} />
+      <main className="container flex-1 py-8 md:py-12">
+        {data ? <Shared page={data} /> : error ? <Problem error={error} onRetry={() => refetch()} /> : <Loading />}
       </main>
-
-      {/* Footer */}
-      <footer className="border-t border-foreground/20 bg-paper-soft py-8">
-        <div className="container flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-          <span>Powered by InsightFlow AI — connect, ask, share.</span>
-          <Link href="/" className="link text-foreground">
-            Build your own →
-          </Link>
+      <footer className="border-t border-ink/20">
+        <div className="container flex flex-wrap items-center justify-between gap-x-10 gap-y-2 py-6 text-sm text-ink-mute">
+          <p className="max-w-2xl">
+            Made with InsightFlow, which finds what changed in your data and shows the query behind every figure.{' '}
+            <Link href="/" className="link whitespace-nowrap text-ink">See how it works</Link>
+          </p>
+          {data?.expires_at && <p>This link works until {longDay(data.expires_at)}.</p>}
         </div>
       </footer>
+    </div>
+  )
+}
+
+function Shared({ page }: { page: PublicDashboard }) {
+  const content = useMemo(() => {
+    const found = contentOf(page)
+    return { ...found, asOf: page.as_of ?? oldestDate(found) }
+  }, [page])
+  const widgets = useMemo(() => readWidgets(page.widgets), [page])
+  const { asOf } = content
+  return (
+    <>
+      <header className="border-b border-ink pb-8">
+        <h1 className="heading-display max-w-5xl break-words text-5xl sm:text-6xl lg:text-7xl">{page.name}</h1>
+        {asOf && <p className="mt-5 text-lg text-ink-mute">{dataDate(asOf, true)}</p>}
+      </header>
+      <div className="mt-8">
+        {widgets.every(isBlankNote) ? (
+          <p className="py-10 text-lg text-ink-mute">Nothing has been put on this dashboard yet.</p>
+        ) : (
+          <Board widgets={widgets} content={content} lift />
+        )}
+      </div>
+    </>
+  )
+}
+
+function Loading() {
+  return (
+    <>
+      <div className="border-b border-ink pb-8">
+        <div className="h-16 max-w-xl animate-pulse bg-ink/10 lg:h-[4.75rem]" />
+        <div className="mt-5 h-7"><WakingNotice pending /></div>
+      </div>
+      <div className="mt-8"><BoardHolder /></div>
+    </>
+  )
+}
+
+function Problem({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  const busy = error instanceof ApiError && error.status === 429
+  return (
+    <div role="alert" className="max-w-xl py-10">
+      <h1 className="heading-display text-5xl">This dashboard did not load</h1>
+      <p className="mt-4 text-lg leading-relaxed text-ink-mute">
+        {busy
+          ? 'Too many people opened it in the last minute. Wait a moment, then try again.'
+          : 'The server did not answer. It may be waking up, which can take a minute.'}
+      </p>
+      <button type="button" onClick={onRetry} className={action('secondary', 'mt-6')}>Try again</button>
     </div>
   )
 }

@@ -1,71 +1,35 @@
 'use client'
 
-import {
-  Area,
-  AreaChart as RAreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
+import { Area, AreaChart as RAreaChart } from 'recharts'
 
-import {
-  INK,
-  INK_MUTE,
-  VERMILLION,
-  resolveAxes,
-  rowsToRecords,
-  toNumber,
-  type ChartProps,
-} from './types'
-import { tooltipStyle } from './shared-styles'
+import { DASHES, grid, inParts, tooltip, xAxis, yAxis, zeroLine, type DrawProps } from './cartesian'
+import { CARD, INK } from './types'
 
-interface Props extends Omit<ChartProps, 'data'> {
-  data?: Record<string, unknown>[]
-  rows?: unknown[][]
-}
-
-export function AreaChart({ config, columns, rows, data, height = 280 }: Props) {
-  const records = data ?? rowsToRecords(rows ?? [], columns)
-  const { x, y } = resolveAxes(config, columns)
-  const cleaned = records.map((r) => ({ ...r, [y]: toNumber(r[y]) }))
-  const gradientId = `vermillion-gradient-${y.replace(/[^a-z0-9]/gi, '')}`
-
+/** One series over time. Several are drawn as lines, because filled areas hide each other. */
+export default function AreaChart({ plan, width, height }: DrawProps) {
+  const cut = plan.partial.length > 0
+  const edge = { type: 'linear', stroke: INK, strokeWidth: 2, fill: 'none', activeDot: false, isAnimationActive: false } as const
   return (
-    <ResponsiveContainer width="100%" height={height}>
-      <RAreaChart data={cleaned} margin={{ top: 8, right: 12, left: -8, bottom: 4 }}>
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={VERMILLION} stopOpacity={0.32} />
-            <stop offset="100%" stopColor={VERMILLION} stopOpacity={0.02} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="2 4" stroke={INK} strokeOpacity={0.08} vertical={false} />
-        <XAxis
-          dataKey={x}
-          tick={{ fontSize: 10, fontFamily: 'var(--font-plex-mono), monospace', fill: INK_MUTE }}
-          tickLine={false}
-          axisLine={{ stroke: INK, strokeOpacity: 0.3 }}
-        />
-        <YAxis
-          tick={{ fontSize: 10, fontFamily: 'var(--font-plex-mono), monospace', fill: INK_MUTE }}
-          tickLine={false}
-          axisLine={false}
-          width={48}
-        />
-        <Tooltip
-          contentStyle={tooltipStyle}
-          cursor={{ stroke: INK, strokeOpacity: 0.2, strokeDasharray: '4 4' }}
-        />
-        <Area
-          type="monotone"
-          dataKey={y}
-          stroke={VERMILLION}
-          strokeWidth={1.5}
-          fill={`url(#${gradientId})`}
-        />
-      </RAreaChart>
-    </ResponsiveContainer>
+    <RAreaChart width={width} height={height} data={inParts(plan)} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+      {grid}
+      {xAxis(plan)}
+      {yAxis(plan)}
+      {zeroLine(plan)}
+      {tooltip(plan)}
+      {cut && <Area dataKey="s0 part" strokeDasharray={DASHES} {...edge} />}
+      {cut && <Area dataKey="s0 whole" {...edge} />}
+      <Area
+        type="linear"
+        dataKey="s0"
+        // With a period cut short the two lines above are the edge, and this is only the filling.
+        stroke={cut ? 'none' : INK}
+        strokeWidth={2}
+        fill={INK}
+        fillOpacity={0.1}
+        connectNulls={false}
+        isAnimationActive={false}
+        activeDot={{ r: 5, fill: INK, stroke: CARD, strokeWidth: 2 }}
+      />
+    </RAreaChart>
   )
 }

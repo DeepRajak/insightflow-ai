@@ -1,76 +1,136 @@
 'use client'
 
-import { ArrowDownRight, ArrowUpRight } from 'lucide-react'
-import { formatNumber } from '@/lib/utils'
-import type { KpiWidget } from '../types'
+import type { ReactNode } from 'react'
 
-interface Props {
-  widget: KpiWidget
-  editable: boolean
-  onUpdate: (config: Partial<KpiWidget['config']>) => void
-}
+import { ChartRenderer } from '@/components/charts/chart-renderer'
+import { Sparkline } from '@/components/charts/sparkline'
+import { action } from '@/components/shared/action'
+import type { DashboardFigure } from '@/lib/api'
+import { cn, formatChange, formatMeasure } from '@/lib/utils'
+import { ownDate } from '../dates'
+import type { FigureWidget } from '../types'
+import { WidgetFoot, WidgetProblem } from './widget-card'
 
-export function KpiWidgetBody({ widget, editable, onUpdate }: Props) {
-  const { label, value, unit, delta } = widget.config
-  const numericValue = typeof value === 'number' ? value : Number(value)
+const CHANGE = 'tabular mt-2 text-sm'
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
-  if (editable) {
+export function KpiWidgetBody({
+  widget,
+  figure,
+  asOf,
+  columns,
+  pending,
+  onRetry,
+  choose,
+}: {
+  widget: FigureWidget
+  /** How wide it is drawn, out of 12. */
+  columns: number
+  /** Undefined until the server has sent it, null when the dataset or the measure is gone. */
+  figure: DashboardFigure | null | undefined
+  /** The date the page gives. */
+  asOf: string | null
+  pending: boolean
+  onRetry?: () => void
+  /** A button for editors that points this figure at a measure. */
+  choose?: (label: string) => ReactNode
+}) {
+  if (!widget.config.measure) return <TypedIn config={widget.config} connect={choose?.('Connect it to a measure')} />
+  if (figure === undefined) {
+    if (pending) return <div className="h-24 animate-pulse bg-ink/5" role="status" aria-label="Loading the figure" />
     return (
-      <div className="space-y-2">
-        <input
-          value={label}
-          onChange={(e) => onUpdate({ label: e.target.value })}
-          placeholder="Label"
-          className="block w-full border-0 border-b border-foreground/30 bg-transparent px-0 py-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground focus:border-vermillion focus:outline-none focus:ring-0"
-        />
-        <input
-          value={String(value)}
-          onChange={(e) => onUpdate({ value: e.target.value })}
-          placeholder="Value"
-          className="block w-full border-0 border-b border-foreground/30 bg-transparent px-0 py-1 font-serif text-3xl font-light italic tabular focus:border-vermillion focus:outline-none focus:ring-0"
-        />
-        <div className="grid grid-cols-2 gap-2">
-          <input
-            value={unit ?? ''}
-            onChange={(e) => onUpdate({ unit: e.target.value })}
-            placeholder="Unit (optional)"
-            className="block w-full border-0 border-b border-foreground/30 bg-transparent px-0 py-1 font-mono text-[10px] uppercase tracking-[0.18em] focus:border-vermillion focus:outline-none focus:ring-0"
-          />
-          <input
-            value={delta ?? ''}
-            onChange={(e) => onUpdate({ delta: e.target.value === '' ? undefined : Number(e.target.value) })}
-            placeholder="Δ%"
-            type="number"
-            className="block w-full border-0 border-b border-foreground/30 bg-transparent px-0 py-1 font-mono text-[10px] uppercase tracking-[0.18em] focus:border-vermillion focus:outline-none focus:ring-0"
-          />
-        </div>
-      </div>
+      <WidgetProblem action={onRetry && <button type="button" onClick={onRetry} className={action('small')}>Try again</button>}>
+        This figure did not load.
+      </WidgetProblem>
     )
   }
+  if (figure === null) {
+    return <WidgetProblem action={choose?.('Choose another measure')}>The data behind this figure is no longer available.</WidgetProblem>
+  }
 
-  return (
-    <div className="space-y-2">
-      <div
-        className="font-serif text-5xl font-light leading-none tabular"
-        style={{ fontVariationSettings: '"opsz" 144' }}
-      >
-        {Number.isFinite(numericValue) ? formatNumber(numericValue) : String(value)}
-        {unit && (
-          <span className="ml-1.5 font-mono text-base uppercase tracking-[0.18em] text-muted-foreground">
-            {unit}
-          </span>
-        )}
-      </div>
-      {delta != null && (
-        <div
-          className={`inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.18em] ${
-            delta >= 0 ? 'text-forest' : 'text-vermillion'
-          }`}
-        >
-          {delta >= 0 ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-          {Math.abs(delta).toFixed(1)}% vs last
-        </div>
+  const points = (figure.series ?? []).filter((p) => p.value != null)
+  const grain = figure.grain ?? 'period'
+  // From zero there is no percentage, but there is something to compare with.
+  const fromZero = (figure.series ?? []).filter((p) => !p.unfinished).at(-2)?.value === 0
+  const change = (
+    <p className={CHANGE}>
+      {figure.change_pct == null && !fromZero ? (
+        <span className="text-ink-mute">No earlier {grain} to compare</span>
+      ) : (
+        <>
+          <span className="font-medium">{figure.change_pct == null ? 'From zero' : formatChange(figure.change_pct)}</span>{' '}
+          {/* On its own line in a narrow tile, which leaves room for the small line chart beside it. */}
+          <span className={cn('text-ink-mute', columns < 4 && 'lg:block')}>{figure.change_pct == null ? 'in' : 'on'} the {grain} before</span>
+        </>
       )}
-    </div>
+    </p>
+  )
+  const value = (
+    <p className={cn('break-words font-semibold', 'text-2xl', columns < 4 ? 'sm:text-3xl' : 'sm:text-4xl')}>
+      {formatMeasure(figure.value, figure.format, figure.currency)}
+    </p>
+  )
+  // Room for the chart beside the number.
+  const wide = columns >= 8
+  const label = figure.period && capital(figure.period.label)
+  const step = capital(grain) // names the axis, so the chart is headed "Revenue by week"
+  const foot = (
+    <WidgetFoot date={[label, ownDate(figure.as_of, asOf)].filter(Boolean).join('. ')} sql={figure.sql} of={figure.label} />
+  )
+
+  if (widget.config.view === 'trend' && points.length > 2) {
+    return (
+      <>
+        <div className={wide ? 'grid items-end gap-x-10 gap-y-5 lg:grid-cols-[13rem_minmax(0,1fr)]' : 'space-y-5'}>
+          <div className={wide ? 'self-start' : undefined}>
+            {value}
+            {change}
+          </div>
+          <ChartRenderer
+            chartType="line"
+            chartConfig={{ x_column: step, y_column: figure.label }}
+            result={{ columns: [step, figure.label], rows: points.map((p) => [p.period, p.value]) }}
+            height={wide ? 220 : 200}
+            // Only a plain date is the last day in the data.
+            covers={figure.as_of?.length === 10 ? [null, figure.as_of] : null}
+            bare
+          />
+        </div>
+        {foot}
+      </>
+    )
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0">
+          {value}
+          {change}
+        </div>
+        <Sparkline points={points} />
+      </div>
+      {foot}
+    </>
+  )
+}
+
+/** A number from before figures could follow a measure. Nothing checks it, so it says so. */
+function TypedIn({ config, connect }: { config: FigureWidget['config']; connect?: ReactNode }) {
+  const number = Number(config.value)
+  const known = config.value !== '' && config.value != null && Number.isFinite(number)
+  return (
+    <>
+      <p className="break-words text-4xl font-semibold">
+        {known ? number.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(config.value ?? 'n/a')}
+        {config.unit && <span className="ml-1.5 text-lg font-normal text-ink-mute">{config.unit}</span>}
+      </p>
+      {typeof config.delta === 'number' && Number.isFinite(config.delta) && (
+        <p className={CHANGE}><span className="font-medium">{formatChange(config.delta)}</span></p>
+      )}
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-4 text-sm text-ink-mute">
+        <p>Typed in by hand, so it does not change with the data.</p>
+        {connect}
+      </div>
+    </>
   )
 }

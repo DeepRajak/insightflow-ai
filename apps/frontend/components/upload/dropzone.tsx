@@ -1,126 +1,121 @@
 'use client'
 
-import { useCallback, useState } from 'react'
-import { useDropzone } from 'react-dropzone'
-import { Loader2, Upload } from 'lucide-react'
-import { motion } from 'framer-motion'
+import { Upload } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { api, ApiError } from '@/lib/api'
+import { action } from '@/components/shared/action'
+import { api } from '@/lib/api'
 import { cn, formatBytes } from '@/lib/utils'
+import { FILE_TYPES, MAX_UPLOAD_MB, useUpload } from './use-upload'
 
-interface Props {
-  onUploaded?: (datasetId: string) => void
-  /** Show inline (mini) or hero (large) variant */
-  variant?: 'hero' | 'inline'
-}
-
-export function Dropzone({ onUploaded, variant = 'hero' }: Props) {
-  const [uploading, setUploading] = useState(false)
-  const [progress, setProgress] = useState<{ name: string; size: number } | null>(null)
-
-  const onDrop = useCallback(
-    async (files: File[]) => {
-      const f = files[0]
-      if (!f) return
-      setUploading(true)
-      setProgress({ name: f.name, size: f.size })
-      const tid = toast.loading(`Uploading ${f.name}…`)
-      try {
-        const res = await api.datasets.upload(f)
-        toast.success('Upload complete — analysis started', { id: tid })
-        onUploaded?.(res.dataset_id)
-      } catch (err) {
-        toast.error(err instanceof ApiError ? err.message : 'Upload failed', { id: tid })
-      } finally {
-        setUploading(false)
-        setProgress(null)
-      }
-    },
-    [onUploaded],
-  )
-
-  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
-    onDrop,
-    accept: {
-      'text/csv': ['.csv'],
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
-      'application/vnd.ms-excel': ['.xls'],
-      'application/octet-stream': ['.parquet'],
-    },
-    maxFiles: 1,
-    noClick: true,
-    noKeyboard: true,
-    disabled: uploading,
+/** Drop a file or choose one. It keeps its height in every state. */
+export function Dropzone({ onUploaded, quiet, className }: {
+  onUploaded: (datasetId: string) => void
+  /** Something else on the page is the main thing to do. */
+  quiet?: boolean
+  className?: string
+}) {
+  const picker = useRef<HTMLInputElement>(null)
+  const [over, setOver] = useState(false)
+  const { file, sent, problem, start, busy, canRetry } = useUpload(api.datasets.upload, (made) => {
+    toast.success('Uploaded. Reading the data now.')
+    onUploaded(made.dataset_id)
   })
 
-  if (variant === 'inline') {
-    return (
-      <button
-        type="button"
-        onClick={open}
-        disabled={uploading}
-        className="group inline-flex items-center gap-2 border border-foreground/30 bg-paper-card px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-all hover:border-vermillion hover:bg-foreground hover:text-background disabled:opacity-50"
-      >
-        <input {...getInputProps()} />
-        {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
-        {uploading ? 'Uploading…' : 'Upload file'}
-      </button>
-    )
-  }
+  // A file dropped beside the box would otherwise open in the browser and lose the page.
+  useEffect(() => {
+    const stop = (e: Event) => e.preventDefault()
+    document.addEventListener('dragover', stop)
+    document.addEventListener('drop', stop)
+    return () => {
+      document.removeEventListener('dragover', stop)
+      document.removeEventListener('drop', stop)
+    }
+  }, [])
+
+  const choose = () => picker.current?.click()
 
   return (
     <div
-      {...getRootProps()}
-      onClick={open}
+      onDragOver={() => {
+        if (!busy) setOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false)
+      }}
+      onDrop={(e) => {
+        setOver(false)
+        const files = e.dataTransfer.files
+        if (busy || !files.length) return
+        if (files.length > 1) toast.error('Drop one file at a time.')
+        else start(files[0])
+      }}
       className={cn(
-        'group relative cursor-pointer border-2 border-dashed p-10 transition-all',
-        isDragActive
-          ? 'border-vermillion bg-vermillion/5 shadow-[6px_6px_0_rgba(210,57,30,0.2)]'
-          : 'border-foreground/25 bg-paper-soft hover:border-foreground/60 hover:bg-paper-card',
+        'grid min-h-[13.5rem] content-center border-2 border-dashed p-5 transition-colors sm:p-8',
+        over ? 'border-ink bg-paper-soft' : 'border-ink/35 bg-paper-card',
+        className,
       )}
     >
-      <input {...getInputProps()} />
-
-      {/* Paper-grain backdrop */}
-      <div className="grain pointer-events-none absolute inset-0 opacity-30" />
-
-      <div className="relative text-center">
-        <motion.div
-          animate={isDragActive ? { y: -4 } : { y: 0 }}
-          className="mx-auto grid h-14 w-14 place-items-center border border-foreground/30 bg-paper-card text-vermillion"
-        >
-          {uploading ? <Loader2 className="h-6 w-6 animate-spin" /> : <Upload className="h-6 w-6" />}
-        </motion.div>
-
-        <h3
-          className="mt-5 font-serif text-2xl font-light italic leading-tight tracking-tightest"
-          style={{ fontVariationSettings: '"opsz" 144' }}
-        >
-          {uploading
-            ? 'Receiving the file…'
-            : isDragActive
-              ? 'Release to file the document'
-              : 'Drop a dataset here'}
-        </h3>
-
-        <p className="mx-auto mt-2 max-w-md font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-          CSV · XLSX · XLS · Parquet — up to 100 MB
-        </p>
-
-        {progress && (
-          <p className="mt-3 font-mono text-xs uppercase tracking-[0.12em] text-vermillion">
-            {progress.name} · {formatBytes(progress.size)}
+      <input
+        ref={picker}
+        type="file"
+        accept={FILE_TYPES}
+        className="sr-only"
+        tabIndex={-1}
+        aria-label="File to upload"
+        onChange={(e) => {
+          const chosen = e.target.files?.[0]
+          e.target.value = ''
+          if (chosen) start(chosen)
+        }}
+      />
+      {busy && file ? (
+        <div>
+          <h3 className="heading-display break-words text-2xl">{file.name}</h3>
+          <SendProgress sent={sent ?? 0} className="mt-4 max-w-md" />
+          {/* The bar above already tells a screen reader how far it is. Only the end is worth interrupting for. */}
+          <p className="tabular mt-2 text-sm text-ink-mute">
+            {(sent ?? 0) < 1 && `Sent ${Math.floor((sent ?? 0) * 100)}% of ${formatBytes(file.size)}`}
+            <span role="status">{sent === 1 && 'All of it is sent. The server is saving it.'}</span>
           </p>
-        )}
-
-        {!uploading && (
-          <p className="mt-4 font-mono text-[10px] uppercase tracking-[0.18em]">
-            <span className="text-muted-foreground">or</span>{' '}
-            <span className="link text-foreground">click to browse</span>
+        </div>
+      ) : problem && file ? (
+        <div>
+          <h3 className="heading-display break-words text-2xl">{file.name} was not uploaded</h3>
+          <p role="alert" className="mt-2 max-w-xl leading-relaxed">{problem}</p>
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+            {canRetry && <button type="button" onClick={() => start(file)} className={action()}>Try again</button>}
+            <button type="button" onClick={choose} className={action(canRetry ? 'quiet' : 'secondary')}>Choose another file</button>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <h3 className="heading-display text-2xl">{over ? 'Let go to upload it' : 'Drop a file here'}</h3>
+          <p className="mt-1.5 leading-relaxed text-ink-mute">CSV, Excel or Parquet, up to {MAX_UPLOAD_MB} MB.</p>
+          <button type="button" onClick={choose} className={action(quiet ? 'secondary' : 'primary', 'mt-4')}>
+            <Upload className="h-4 w-4" aria-hidden /> Choose a file
+          </button>
+          <p className="mt-4 max-w-md text-sm text-ink-mute">
+            Works best with one row per sale, order or event, a date column and at least one number.
           </p>
-        )}
-      </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SendProgress({ sent, className }: { sent: number; className?: string }) {
+  return (
+    <div
+      role="progressbar"
+      aria-label="Upload"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.floor(sent * 100)}
+      className={cn('h-2.5 border border-ink bg-paper-card', className)}
+    >
+      <div className="h-full origin-left bg-ink transition-transform motion-reduce:transition-none" style={{ transform: `scaleX(${sent})` }} />
     </div>
   )
 }

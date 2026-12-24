@@ -1,8 +1,8 @@
-"""Insight + ApiKey models (Phase 5B)."""
+"""Insight + ApiKey models."""
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import DateTime, ForeignKey, String, Text, func
@@ -32,11 +32,19 @@ class Insight(Base):
     suggested_action: Mapped[str | None] = mapped_column(Text, nullable=True)
     delivered_via: Mapped[list[str]] = mapped_column(JsonType, default=list)
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # It has ended: something newer took its place, or its investigation has an outcome. In the second
+    # case this is exactly that investigation's `outcome_at`, which is how it can come back.
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # One finding per metric and period, however often the scan runs.
+    fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     acknowledged_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
+    # Not left to Postgres: its now() is when the transaction began. A scan can take minutes, and a
+    # delivery that went out meanwhile would take the finding for one it had already sent.
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now()
     )
 
 
@@ -48,6 +56,10 @@ class ApiKey(Base):
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # Which workspace the key opens. Older keys have none and open the person's own.
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     key_hash: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)

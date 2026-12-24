@@ -1,252 +1,184 @@
 'use client'
 
-import Link from 'next/link'
-import { useState } from 'react'
-import { Activity, ArrowRight, Check, Copy, Cpu, Database, Key, Loader2, Plus, Trash2, Zap } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+
+import { Block, PageHead } from '@/components/settings/parts'
+import { action } from '@/components/shared/action'
+import {
+  focusField,
+  FormError,
+  NewPasswordField,
+  PasswordField,
+  passwordProblem,
+  readForm,
+  SubmitButton,
+  TextField,
+} from '@/components/shared/form-field'
+import { LoadError } from '@/components/shared/load-error'
 import { useCurrentUser } from '@/hooks/use-current-user'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, setTokens, type User } from '@/lib/api'
+import { DeleteAccount } from './delete-account'
 
-type ApiKey = { id: string; name: string; prefix: string; last_used_at: string | null; created_at: string }
+const sentence = (e: unknown) => (e instanceof ApiError ? e.message : 'That did not work. Try again.')
 
-export default function SettingsPage() {
-  const { user } = useCurrentUser()
+export default function AccountPage() {
+  const { user, error, refetch } = useCurrentUser()
+  return (
+    <div className="space-y-14">
+      <PageHead title="Account"><Usage /></PageHead>
+      {user ? (
+        <>
+          <Details user={user} />
+          <Password user={user} />
+          <Block title="Delete account" note="Your account and everything in your own workspace, for good.">
+            <DeleteAccount user={user} />
+          </Block>
+        </>
+      ) : error ? (
+        <LoadError what="your account" onRetry={() => refetch()} />
+      ) : (
+        <div className="space-y-14" aria-busy="true" aria-label="Loading your account">
+          {['h-56', 'h-28', 'h-28'].map((height, i) => <div key={i} className={`${height} animate-pulse bg-ink/10`} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Usage() {
+  const { data, isError } = useQuery({ queryKey: ['queries', 'usage'], queryFn: api.queries.usage })
+  if (isError) return <>Free.</>
+  return (
+    <>
+      Free.{' '}
+      {/* Holds its place until the figures are here. */}
+      <span className={data ? undefined : 'invisible'}>
+        {data?.used ?? 0} of {data?.limit ?? 200} AI calls used today. A question takes one or two.
+      </span>
+    </>
+  )
+}
+
+function Details({ user }: { user: User }) {
   const qc = useQueryClient()
-  const [newKeyName, setNewKeyName] = useState('')
-  const [revealedKey, setRevealedKey] = useState<{ id: string; plaintext: string } | null>(null)
-  const [copied, setCopied] = useState(false)
-
-  const { data: apiKeys, isLoading: keysLoading } = useQuery<ApiKey[]>({
-    queryKey: ['api-keys'],
-    queryFn: api.apiKeys.list,
-  })
-
-  const createKey = useMutation({
-    mutationFn: (name: string) => api.apiKeys.create({ name }),
-    onSuccess: (data) => {
-      setRevealedKey({ id: data.id, plaintext: data.plaintext })
-      setNewKeyName('')
-      qc.invalidateQueries({ queryKey: ['api-keys'] })
+  const [wrong, setWrong] = useState<string | null>(null)
+  const save = useMutation({
+    mutationFn: (name: string) => api.auth.rename(name),
+    onSuccess: (me) => {
+      qc.setQueryData(['auth', 'me'], me)
+      // Other pages show the name too: the team list and who did what.
+      qc.invalidateQueries({ queryKey: ['team'] })
+      toast.success('Name saved')
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not create key'),
   })
 
-  const deleteKey = useMutation({
-    mutationFn: (id: string) => api.apiKeys.delete(id),
-    onSuccess: () => {
-      toast.success('Key revoked')
-      qc.invalidateQueries({ queryKey: ['api-keys'] })
-    },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not revoke key'),
-  })
-
-  async function copyKey(text: string) {
-    await navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const name = readForm(e.currentTarget).name.trim()
+    setWrong(name ? null : 'Enter your name.')
+    if (!name) return focusField(e.currentTarget, 'name')
+    if (name !== user.name) save.mutate(name)
+    else toast.success('Name saved')
   }
 
   return (
-    <div className="space-y-10">
-      {/* Masthead */}
-      <header className="border-b border-foreground/20 pb-6">
-        <span className="eyebrow">Volume I · Section IV</span>
-        <h1 className="heading-display mt-2 text-5xl leading-heading sm:text-6xl">
-          The <span className="italic text-vermillion">Settings</span>
-        </h1>
-        <p className="prose-lede mt-3 text-muted-foreground">
-          Your workspace, plan, and deployment profile.
-        </p>
-      </header>
+    <Block title="Your details" note="The people you share a workspace with see your name and email.">
+      <dl>
+        <dt className="font-medium">Email</dt>
+        <dd className="mt-1 break-words text-ink-mute">{user.email}</dd>
+      </dl>
+      <form onSubmit={submit} noValidate className="mt-5 max-w-md space-y-4">
+        <TextField label="Name" name="name" autoComplete="name" defaultValue={user.name} maxLength={120} required error={wrong} />
+        <FormError>{save.error ? sentence(save.error) : null}</FormError>
+        <SubmitButton pending={save.isPending} busy="Saving…">Save name</SubmitButton>
+      </form>
+    </Block>
+  )
+}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <InfoSection title="Deployment" icon={Cpu} eyebrow="Stack configuration">
-          <InfoRow label="Profile" value="bootstrap" pill />
-          <InfoRow label="LLM provider" value="Gemini 2.5 Flash" />
-          <InfoRow label="Embeddings" value="Google · 768d" />
-          <InfoRow label="Worker mode" value="in_process" />
-        </InfoSection>
+function Password({ user }: { user: User }) {
+  const qc = useQueryClient()
+  /** Null until it is first opened. Once it is closed again, the button that opens it takes the focus back. */
+  const [open, setOpen] = useState<boolean | null>(null)
+  // Someone who forgot theirs and came back in with Google does not know the current one.
+  // The server accepts that for a few minutes after Google let them in.
+  const [viaGoogle, setViaGoogle] = useState(false)
+  const [wrong, setWrong] = useState<{ current?: string | null; password?: string | null }>({})
+  const askCurrent = user.has_password && !viaGoogle
 
-        <InfoSection title="Infrastructure" icon={Database} eyebrow="Runtime services">
-          <InfoRow label="Database" value="Neon Postgres" />
-          <InfoRow label="Cache" value="Upstash Redis" />
-          <InfoRow label="Storage" value="Cloudflare R2" />
-          <InfoRow label="Vector store" value="pgvector 0.8.0" />
-        </InfoSection>
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('password') !== 'new') return
+    setOpen(true)
+    setViaGoogle(true)
+    window.history.replaceState(null, '', '/settings')
+  }, [])
 
-        <InfoSection title="Account" icon={Activity} eyebrow="Your subscription">
-          {user ? (
-            <>
-              <InfoRow label="Name" value={user.name || '—'} />
-              <InfoRow label="Email" value={user.email} />
-              <InfoRow label="Plan" value={user.plan || 'free'} pill />
-              <div className="py-3">
-                <Link
-                  href="/settings/billing"
-                  className="eyebrow inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  View billing & plans <ArrowRight className="h-3 w-3" />
-                </Link>
-              </div>
-            </>
-          ) : (
-            <div className="space-y-3 py-2">
-              {([0.66, 0.5, 0.33] as const).map((w, i) => (
-                <div
-                  key={i}
-                  className="h-3 animate-pulse bg-foreground/10"
-                  style={{ width: `${w * 100}%` }}
-                />
-              ))}
-            </div>
+  const save = useMutation({
+    mutationFn: api.auth.setPassword,
+    onSuccess: (tokens) => {
+      setTokens(tokens.access_token, tokens.refresh_token)
+      qc.setQueryData<User>(['auth', 'me'], (me) => me && { ...me, has_password: true })
+      setOpen(false)
+      setViaGoogle(false)
+      toast.success('Password saved. Your other devices are signed out.')
+    },
+    // Too long since Google. Ask for the current one after all.
+    onError: (e) => viaGoogle && e instanceof ApiError && e.status === 400 && setViaGoogle(false),
+  })
+
+  function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const { current, password } = readForm(e.currentTarget)
+    const found = {
+      current: askCurrent && !current ? 'Enter your current password.' : null,
+      password: passwordProblem(password),
+    }
+    setWrong(found)
+    save.reset()
+    if (found.current || found.password) return focusField(e.currentTarget, found.current ? 'current' : 'password')
+    save.mutate({ new_password: password, ...(askCurrent ? { current_password: current } : {}) })
+  }
+
+  return (
+    <Block
+      title="Password"
+      note={
+        user.has_password
+          ? 'Changing it signs you out everywhere else.'
+          : 'You sign in with Google. With a password you can also sign in with your email.'
+      }
+    >
+      {open ? (
+        <form onSubmit={submit} noValidate className="max-w-md space-y-4">
+          {/* Tells password managers whose password this is. */}
+          <input type="email" name="username" autoComplete="username" value={user.email} readOnly hidden />
+          {askCurrent && (
+            <PasswordField label="Current password" name="current" autoComplete="current-password" required error={wrong.current} autoFocus />
           )}
-        </InfoSection>
-
-        <InfoSection title="API access" icon={Key} eyebrow="MCP & external agents">
-          {/* One-time revealed key banner */}
-          {revealedKey && (
-            <div className="my-3 border border-vermillion bg-paper-soft p-4">
-              <span className="eyebrow text-vermillion">Save this key — it won&apos;t be shown again</span>
-              <div className="mt-2 flex items-center gap-2">
-                <code className="flex-1 break-all font-mono text-[11px] text-foreground">
-                  {revealedKey.plaintext}
-                </code>
-                <button
-                  onClick={() => copyKey(revealedKey.plaintext)}
-                  className="shrink-0 grid h-8 w-8 place-items-center border border-foreground/30 transition-colors hover:border-foreground"
-                  aria-label="Copy key"
-                >
-                  {copied ? <Check className="h-3 w-3 text-forest" /> : <Copy className="h-3 w-3" />}
-                </button>
-              </div>
-              <button
-                onClick={() => setRevealedKey(null)}
-                className="mt-2 eyebrow text-muted-foreground underline underline-offset-2 hover:text-foreground"
-              >
-                I&apos;ve saved it, dismiss
-              </button>
-            </div>
-          )}
-
-          {/* Existing keys */}
-          {keysLoading ? (
-            <div className="space-y-2 py-3">
-              {[0, 1].map((i) => (
-                <div key={i} className="h-10 animate-pulse bg-foreground/10" />
-              ))}
-            </div>
-          ) : apiKeys?.length ? (
-            <ul className="divide-y divide-foreground/10">
-              {apiKeys.map((k) => (
-                <li key={k.id} className="flex items-center justify-between gap-3 py-3">
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-xs text-foreground">{k.name}</p>
-                    <p className="eyebrow text-muted-foreground">
-                      {k.prefix}•••• · {k.last_used_at ? `last used ${new Date(k.last_used_at).toLocaleDateString()}` : 'never used'}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => deleteKey.mutate(k.id)}
-                    disabled={deleteKey.isPending}
-                    aria-label="Revoke key"
-                    className="grid h-8 w-8 shrink-0 place-items-center border border-foreground/20 text-muted-foreground transition-colors hover:border-destructive hover:bg-destructive hover:text-white"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="py-3 font-serif text-sm italic text-muted-foreground">No API keys yet.</p>
-          )}
-
-          {/* Create new key */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (newKeyName.trim()) createKey.mutate(newKeyName.trim())
-            }}
-            className="flex gap-2 py-3"
-          >
-            <input
-              value={newKeyName}
-              onChange={(e) => setNewKeyName(e.target.value)}
-              placeholder="Key name, e.g. Claude Desktop"
-              className="flex-1 border-0 border-b border-foreground/30 bg-transparent px-0 py-1 font-mono text-xs placeholder:text-muted-foreground focus:border-vermillion focus:outline-none"
-            />
+          <NewPasswordField label="New password" name="password" error={wrong.password} autoFocus={!askCurrent} />
+          <FormError>{save.error ? sentence(save.error) : null}</FormError>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <SubmitButton pending={save.isPending} busy="Saving…">Save password</SubmitButton>
             <button
-              type="submit"
-              disabled={createKey.isPending || !newKeyName.trim()}
-              className="inline-flex items-center gap-1.5 border border-foreground bg-foreground px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-background transition-colors hover:bg-vermillion hover:border-vermillion disabled:opacity-50"
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                setWrong({})
+                save.reset()
+              }}
+              className={action('quiet')}
             >
-              {createKey.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-              Create
+              Cancel
             </button>
-          </form>
-        </InfoSection>
-      </div>
-
-      {/* Free-tier callout */}
-      <section className="border-l-2 border-vermillion bg-paper-soft p-6">
-        <div className="flex items-start gap-3">
-          <Zap className="mt-0.5 h-4 w-4 shrink-0 text-vermillion" />
-          <div>
-            <span className="eyebrow">Free-tier limits · Bootstrap profile</span>
-            <p className="mt-2 font-serif text-base italic leading-relaxed text-muted-foreground">
-              Stripe billing disabled. Soft ceiling of 200 AI queries/workspace/day to protect
-              Gemini free-tier quota.{' '}
-              <Link href="/settings/billing" className="link not-italic hover:text-vermillion">
-                View plan comparison →
-              </Link>
-            </p>
           </div>
-        </div>
-      </section>
-    </div>
-  )
-}
-
-function InfoSection({
-  title,
-  icon: Icon,
-  eyebrow,
-  children,
-}: {
-  title: string
-  icon: React.ComponentType<{ className?: string }>
-  eyebrow: string
-  children: React.ReactNode
-}) {
-  return (
-    <section className="border border-foreground/20 bg-paper-card">
-      <header className="flex items-center gap-3 border-b border-foreground/15 px-5 py-4">
-        <Icon className="h-4 w-4 text-vermillion" />
-        <div>
-          <span className="eyebrow block">{eyebrow}</span>
-          <h2 className="heading-section text-xl leading-section">
-            {title}
-          </h2>
-        </div>
-      </header>
-      <div className="divide-y divide-foreground/10 px-5">{children}</div>
-    </section>
-  )
-}
-
-function InfoRow({ label, value, pill }: { label: string; value: string; pill?: boolean }) {
-  return (
-    <div className="flex items-center justify-between py-3">
-      <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-        {label}
-      </span>
-      {pill ? (
-        <span className="border border-foreground/20 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.18em] text-foreground">
-          {value}
-        </span>
+        </form>
       ) : (
-        <span className="font-mono text-xs text-foreground">{value}</span>
+        <button type="button" autoFocus={open === false} onClick={() => setOpen(true)} className={action('secondary')}>
+          {user.has_password ? 'Change password' : 'Set a password'}
+        </button>
       )}
-    </div>
+    </Block>
   )
 }

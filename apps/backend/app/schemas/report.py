@@ -1,24 +1,18 @@
-"""Report Pydantic schemas."""
+"""What goes in and out of the PDF routes."""
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class ReportOptions(BaseModel):
-    include_kpis: bool = True
-    include_summary: bool = True
-    include_insights: bool = True
-    include_preview: bool = True
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 
 class ReportCreateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
-    dataset_id: uuid.UUID | None = None
-    dashboard_id: uuid.UUID | None = None
-    options: ReportOptions = Field(default_factory=ReportOptions)
+    """A finished investigation. Without a name the PDF takes its title."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] | None = None
+    investigation_id: uuid.UUID | None = None  # the route says in a sentence what is missing
 
 
 class ReportResponse(BaseModel):
@@ -29,6 +23,7 @@ class ReportResponse(BaseModel):
     status: str  # 'generating' | 'done' | 'failed'
     dataset_id: uuid.UUID | None
     dashboard_id: uuid.UUID | None
+    investigation_id: uuid.UUID | None  # none on the PDF of a dataset, which older versions could make
     pdf_path: str | None
     error: str | None
     created_at: datetime

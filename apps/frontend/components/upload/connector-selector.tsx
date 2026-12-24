@@ -1,191 +1,61 @@
 'use client'
 
-import { useState } from 'react'
-import { motion } from 'framer-motion'
-import { ArrowUpRight, Cloud, Database, FileSpreadsheet, Globe, Lock, Table2 } from 'lucide-react'
+import { Database, Globe } from 'lucide-react'
+import type { ComponentPropsWithRef } from 'react'
 
-import { DatabaseConnectModal } from './database-connect-modal'
+import { cn } from '@/lib/utils'
+
 import { ApiConnectModal } from './api-connect-modal'
+import { DatabaseConnectModal } from './database-connect-modal'
 import { Dropzone } from './dropzone'
 
-type ConnectorKind = 'file' | 'postgres' | 'mysql' | 'api' | 'snowflake' | 'bigquery' | 's3' | 'gdrive'
-
-interface ConnectorDef {
-  kind: ConnectorKind
-  numeral: string
-  title: string
-  caption: string
-  icon: typeof Database
-  available: boolean
-  plan?: string
-}
-
-const CONNECTORS: ConnectorDef[] = [
-  {
-    kind: 'file',
-    numeral: 'I',
-    title: 'File upload',
-    caption: 'CSV · XLSX · Parquet, up to 100 MB',
-    icon: FileSpreadsheet,
-    available: true,
-  },
-  {
-    kind: 'postgres',
-    numeral: 'II',
-    title: 'PostgreSQL',
-    caption: 'Connect any Postgres-compatible database',
-    icon: Database,
-    available: true,
-  },
-  {
-    kind: 'mysql',
-    numeral: 'III',
-    title: 'MySQL',
-    caption: 'MariaDB and MySQL 5.7+',
-    icon: Database,
-    available: true,
-  },
-  {
-    kind: 'api',
-    numeral: 'IV',
-    title: 'REST API',
-    caption: 'Any JSON endpoint that returns rows',
-    icon: Globe,
-    available: true,
-  },
-  {
-    kind: 'snowflake',
-    numeral: 'V',
-    title: 'Snowflake',
-    caption: 'Warehouse-grade — coming on Business',
-    icon: Table2,
-    available: false,
-    plan: 'Business',
-  },
-  {
-    kind: 'bigquery',
-    numeral: 'VI',
-    title: 'BigQuery',
-    caption: 'Google Cloud warehouse',
-    icon: Cloud,
-    available: false,
-    plan: 'Business',
-  },
-]
-
-interface Props {
-  onCreated?: (datasetId: string) => void
-}
-
-export function ConnectorSelector({ onCreated }: Props) {
-  const [openModal, setOpenModal] = useState<'pg' | 'mysql' | 'api' | null>(null)
-
-  function handleSelect(c: ConnectorDef) {
-    if (!c.available) return
-    if (c.kind === 'postgres') setOpenModal('pg')
-    else if (c.kind === 'mysql') setOpenModal('mysql')
-    else if (c.kind === 'api') setOpenModal('api')
-  }
-
+/** Every way to add data: a file, or a source that is read again on a schedule. */
+export function ConnectorSelector({ onCreated }: { onCreated: (datasetId: string) => void }) {
   return (
-    <div className="space-y-8">
-      {/* File upload hero zone */}
+    <div className="grid gap-x-10 gap-y-8 lg:grid-cols-2">
       <div>
+        <h3 className="heading-display mb-4 text-2xl">Upload a file</h3>
         <Dropzone onUploaded={onCreated} />
       </div>
-
-      {/* Or connect a source */}
-      <div className="relative flex items-center gap-3">
-        <span className="h-px flex-1 bg-foreground/20" />
-        <span className="eyebrow">Or connect a source</span>
-        <span className="h-px flex-1 bg-foreground/20" />
+      <div>
+        <h3 className="heading-display mb-4 text-2xl">Connect a source</h3>
+        <Sources onCreated={onCreated} />
+        <p className="mt-3 text-sm text-ink-mute">A source is read again every day. You can change that afterwards.</p>
       </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {CONNECTORS.slice(1).map((c, i) => {
-          const Icon = c.icon
-          const disabled = !c.available
-          return (
-            <motion.button
-              key={c.kind}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, delay: i * 0.04 }}
-              onClick={() => handleSelect(c)}
-              disabled={disabled}
-              className={`group relative flex h-full flex-col gap-3 border border-foreground/20 bg-paper-card p-5 text-left transition-all ${
-                disabled
-                  ? 'opacity-50'
-                  : 'hover:border-vermillion hover:shadow-[4px_4px_0_#0a0a0a]'
-              }`}
-            >
-              <div className="flex items-start justify-between">
-                <div className="grid h-9 w-9 place-items-center border border-foreground/30 bg-paper text-vermillion">
-                  <Icon className="h-4 w-4" />
-                </div>
-                <span className="font-serif text-2xl italic text-vermillion">Nº {c.numeral}</span>
-              </div>
-
-              <div className="flex-1">
-                <h3 className="font-serif text-xl font-light leading-tight tracking-tightest">
-                  {c.title}
-                </h3>
-                <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
-                  {c.caption}
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between border-t border-foreground/10 pt-2">
-                {disabled ? (
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-                    <Lock className="h-3 w-3" /> {c.plan} plan
-                  </span>
-                ) : (
-                  <>
-                    <span className="font-mono text-[10px] uppercase tracking-[0.18em]">
-                      Connect →
-                    </span>
-                    <ArrowUpRight className="h-4 w-4 text-vermillion opacity-0 transition-opacity group-hover:opacity-100" />
-                  </>
-                )}
-              </div>
-            </motion.button>
-          )
-        })}
-      </div>
-
-      {openModal === 'pg' && (
-        <DatabaseConnectModal
-          source="postgres"
-          open
-          onClose={() => setOpenModal(null)}
-          onCreated={(id) => {
-            setOpenModal(null)
-            onCreated?.(id)
-          }}
-        />
-      )}
-      {openModal === 'mysql' && (
-        <DatabaseConnectModal
-          source="mysql"
-          open
-          onClose={() => setOpenModal(null)}
-          onCreated={(id) => {
-            setOpenModal(null)
-            onCreated?.(id)
-          }}
-        />
-      )}
-      {openModal === 'api' && (
-        <ApiConnectModal
-          open
-          onClose={() => setOpenModal(null)}
-          onCreated={(id) => {
-            setOpenModal(null)
-            onCreated?.(id)
-          }}
-        />
-      )}
     </div>
+  )
+}
+
+/** A button for each kind of source, each with its own dialog. */
+export function Sources({ onCreated, className }: { onCreated: (datasetId: string) => void; className?: string }) {
+  return (
+    <div className={cn('grid gap-3', className)}>
+      <DatabaseConnectModal source="postgres" onCreated={onCreated}>
+        <Source icon={Database} name="PostgreSQL" note="Or a database that works like it" />
+      </DatabaseConnectModal>
+      <DatabaseConnectModal source="mysql" onCreated={onCreated}>
+        <Source icon={Database} name="MySQL" note="MariaDB works too" />
+      </DatabaseConnectModal>
+      <ApiConnectModal onCreated={onCreated}>
+        <Source icon={Globe} name="Web address" note="JSON or CSV, such as a published Google Sheet" />
+      </ApiConnectModal>
+    </div>
+  )
+}
+
+/** Opens a dialog, so it passes on whatever the dialog's trigger gives it. */
+function Source({ icon: Icon, name, note, ...button }: { icon: typeof Database; name: string; note: string } & ComponentPropsWithRef<'button'>) {
+  return (
+    <button
+      type="button"
+      {...button}
+      className="flex items-center gap-4 border border-ink/30 bg-paper-card px-4 py-3 text-left transition-shadow hover:border-ink hover:shadow-[4px_4px_0_#0A0A0A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+    >
+      <Icon className="h-5 w-5 shrink-0" aria-hidden />
+      <span>
+        <span className="block font-semibold">{name}</span>
+        <span className="block text-sm text-ink-mute">{note}</span>
+      </span>
+    </button>
   )
 }

@@ -1,84 +1,206 @@
 'use client'
 
-import { useGoogleLogin, type TokenResponse } from '@react-oauth/google'
-import { useRouter } from 'next/navigation'
-import { useState } from 'react'
-import { toast } from 'sonner'
-import { api, ApiError, setTokens } from '@/lib/api'
+import { GoogleOAuthProvider, useGoogleLogin } from '@react-oauth/google'
+import { useEffect, useState } from 'react'
 
-interface Props {
-  /** Optional next-path to push after success. Defaults to /datasets. */
-  next?: string
-  /** Optional override for the button label */
-  text?: 'signin_with' | 'signup_with' | 'continue_with'
+import { FormError } from '@/components/shared/form-field'
+import { useAuthOptions } from '@/hooks/use-auth-options'
+import { ApiError } from '@/lib/api'
+import { cn } from '@/lib/utils'
+
+const BUILT_IN_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || null
+const SCRIPT_PATIENCE = 8000
+
+const SAYS = {
+  blocked:
+    'Google could not load. An ad blocker or a strict network may be stopping it. Allow accounts.google.com and press the button again, or use your email.',
+  popup:
+    'Your browser did not open Google’s window. Allow pop-ups for this site and press the button again, or use your email.',
+  refused: 'Google did not share your name and email, so you are not signed in. Press the button again to allow it, or use your email.',
+  unfinished: 'Google did not finish signing you in. Press the button again, or use your email.',
+  asleep: 'The server is not answering, so Google sign-in is not ready. Try again in a minute.',
 }
 
-type RuntimeTokenResponse = TokenResponse & { id_token?: string }
+interface Props {
+  label: string
+  /** The code is with our server. */
+  pending: boolean
+  problem: string | null
+  onCode: (code: string) => void
+  onProblem: (text: string | null) => void
+  /** Adds "or with email" underneath, which disappears together with the button. */
+  divider?: boolean
+}
 
-function GoogleLoginButton({ next, text }: Required<Props>) {
-  const router = useRouter()
-  const [pending, setPending] = useState(false)
+/**
+ * Our own button around Google's pop-up. The pop-up hands back a one-time code that only our
+ * server can use. Google's script loads here and nowhere else on the site.
+ */
+export function GoogleSignIn({ label, pending, problem, onCode, onProblem, divider = false }: Props) {
+  const options = useAuthOptions()
+  const [script, setScript] = useState<'loading' | 'ready' | 'blocked'>('loading')
+  const [attempt, setAttempt] = useState(0)
+  // Pressed before everything was in place: open Google as soon as it is.
+  const [wanted, setWanted] = useState(false)
 
-  const login = useGoogleLogin({
-    // openid scope causes Google to include id_token in the token response
-    scope: 'openid email profile',
-    onSuccess: async (tokenResponse: RuntimeTokenResponse) => {
-      const credential = tokenResponse.id_token
-      if (!credential) {
-        toast.error('Google sign-in returned no credential')
-        return
-      }
-      setPending(true)
-      try {
-        const tokens = await api.auth.google(credential)
-        setTokens(tokens.access_token, tokens.refresh_token)
-        toast.success('Signed in with Google')
-        router.push(next)
-      } catch (err) {
-        toast.error(err instanceof ApiError ? err.message : 'Google sign-in failed')
-      } finally {
-        setPending(false)
-      }
+  // The server has to finish the job, so once it has answered its word counts.
+  const id = options.data ? options.data.google_client_id : BUILT_IN_ID
+  const unknown = options.isPending || (options.error instanceof ApiError && options.error.status >= 500)
+
+  useEffect(() => {
+    if (!id || script !== 'loading') return
+    const timer = setTimeout(() => setScript('blocked'), SCRIPT_PATIENCE)
+    return () => clearTimeout(timer)
+  }, [id, script, attempt])
+
+  useEffect(() => {
+    if (!wanted || script !== 'blocked') return
+    setWanted(false)
+    onProblem(SAYS.blocked)
+  }, [wanted, script, onProblem])
+
+  if (!id && !unknown) {
+    if (!BUILT_IN_ID) return null
+    return (
+      <div className={cn('flex flex-col justify-center gap-3', divider ? 'min-h-24' : 'min-h-12')}>
+        <p className="text-ink-mute">Google sign-in is not switched on here. Use your email address.</p>
+        <FormError>{problem}</FormError>
+      </div>
+    )
+  }
+
+  const shown = pending ? 'Signing in…' : wanted ? 'Opening Google…' : label
+
+  async function askServerAgain() {
+    onProblem(null)
+    setWanted(true)
+    const { isError } = await options.refetch()
+    if (!isError) return
+    setWanted(false)
+    onProblem(SAYS.asleep)
+  }
+
+  return (
+    <div>
+      {id ? (
+        <GoogleOAuthProvider
+          key={attempt}
+          clientId={id}
+          // Some blockers answer with an empty script instead of refusing it.
+          onScriptLoadSuccess={() => setScript(googleIsHere() ? 'ready' : 'blocked')}
+          onScriptLoadError={() => setScript('blocked')}
+        >
+          <PopupButton
+            label={shown}
+            busy={pending || wanted}
+            ready={script === 'ready'}
+            wanted={wanted}
+            onOpened={() => setWanted(false)}
+            onCode={onCode}
+            onProblem={onProblem}
+            onEarly={() => {
+              setWanted(true)
+              if (script === 'blocked') {
+                setScript('loading')
+                setAttempt((n) => n + 1)
+              }
+            }}
+          />
+        </GoogleOAuthProvider>
+      ) : options.isPending && !wanted ? (
+        <div aria-hidden className="h-12 animate-pulse bg-ink/10" />
+      ) : (
+        <Face label={wanted ? 'Waiting for the server…' : label} busy={wanted} onClick={askServerAgain} />
+      )}
+      <FormError className="mt-4">{problem}</FormError>
+      {divider && (
+        <div className="mt-6 flex items-center gap-3">
+          <span className="h-px flex-1 bg-ink/25" />
+          <span className="text-sm text-ink-mute">or with email</span>
+          <span className="h-px flex-1 bg-ink/25" />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function googleIsHere() {
+  const { google } = window as unknown as { google?: { accounts?: { oauth2?: unknown } } }
+  return Boolean(google?.accounts?.oauth2)
+}
+
+function PopupButton({
+  label,
+  busy,
+  ready,
+  wanted,
+  onOpened,
+  onEarly,
+  onCode,
+  onProblem,
+}: {
+  label: string
+  busy: boolean
+  /** Google's script is in place. */
+  ready: boolean
+  wanted: boolean
+  onOpened: () => void
+  /** Pressed before the script was in place. */
+  onEarly: () => void
+  onCode: (code: string) => void
+  onProblem: (text: string | null) => void
+}) {
+  const openGoogle = useGoogleLogin({
+    flow: 'auth-code',
+    ux_mode: 'popup',
+    // Always ask which account. Otherwise a browser with one Google account can never use another.
+    select_account: true,
+    onSuccess: ({ code }) => onCode(code),
+    onError: ({ error }) => onProblem(error === 'access_denied' ? SAYS.refused : SAYS.unfinished),
+    onNonOAuthError: ({ type }) => {
+      if (type === 'popup_closed') return
+      onProblem(type === 'popup_failed_to_open' ? SAYS.popup : SAYS.unfinished)
     },
-    onError: () => toast.error('Google sign-in failed'),
   })
 
-  const label =
-    text === 'signin_with' ? 'Sign in with Google' :
-    text === 'signup_with' ? 'Sign up with Google' :
-    'Continue with Google'
+  useEffect(() => {
+    if (!wanted || !ready) return
+    onOpened()
+    openGoogle()
+  }, [wanted, ready, onOpened, openGoogle])
 
+  function press() {
+    onProblem(null)
+    // Straight from the click, or browsers treat the window as an unwanted pop-up.
+    if (ready) openGoogle()
+    else onEarly()
+  }
+
+  return <Face label={label} busy={busy} onClick={press} />
+}
+
+function Face({ label, busy, onClick }: { label: string; busy: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
-      onClick={() => login()}
-      disabled={pending}
-      className="flex w-full items-center justify-center gap-3 rounded-md border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm transition-colors hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+      onClick={onClick}
+      disabled={busy}
+      className="inline-flex min-h-12 w-full items-center justify-center gap-3 border border-ink bg-paper-card px-5 py-3 font-medium text-ink transition-[transform,box-shadow] duration-150 hover:-translate-x-px hover:-translate-y-px hover:shadow-[3px_3px_0_#0A0A0A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink active:translate-x-0 active:translate-y-0 active:shadow-none disabled:pointer-events-none"
     >
-      <svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <g fill="none" fillRule="evenodd">
-          <path d="M17.64 9.2a10.34 10.34 0 0 0-.164-1.84H9v3.48h4.844a4.14 4.14 0 0 1-1.796 2.716v2.258h2.908c1.702-1.567 2.684-3.875 2.684-6.615z" fill="#4285F4"/>
-          <path d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.909-2.259c-.806.54-1.837.86-3.047.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z" fill="#34A853"/>
-          <path d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z" fill="#FBBC05"/>
-          <path d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 6.29C4.672 4.163 6.656 3.58 9 3.58z" fill="#EA4335"/>
-        </g>
-      </svg>
-      <span>{pending ? 'Signing in…' : label}</span>
+      <GoogleMark />
+      {label}
     </button>
   )
 }
 
-/**
- * Renders a "Sign in with Google" button using useGoogleLogin (custom button, no iframe).
- *
- * Using GoogleLogin renders Google's button inside a cross-origin iframe. When clicked,
- * window.open() is triggered via a MessageChannel relay, which ad-blockers and strict
- * popup-blockers intercept. useGoogleLogin calls window.open() directly from onClick,
- * satisfying the "direct user gesture" requirement browsers enforce.
- *
- * Renders nothing if NEXT_PUBLIC_GOOGLE_CLIENT_ID is not configured.
- */
-export function GoogleSignInButton({ next = '/datasets', text = 'continue_with' }: Props) {
-  if (!process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID) return null
-  return <GoogleLoginButton next={next} text={text} />
+/** Google's own mark. Its colours and shape are fixed by Google's branding rules. */
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 48 48" className="h-5 w-5 shrink-0" aria-hidden="true" focusable="false">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  )
 }

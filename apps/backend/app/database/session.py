@@ -1,33 +1,60 @@
 """Async SQLAlchemy engine + session factory."""
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncGenerator
+from typing import Any
 
-from sqlalchemy import create_engine
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
 
-# Neon's PgBouncer pooler (transaction mode) doesn't support prepared statements.
-# Disable them to prevent "prepared statement already exists" errors under the pooler.
-_CONNECT_ARGS: dict = {}
+IS_SQLITE = settings.DATABASE_URL.startswith("sqlite")
+
+
+# SQLite (tests, local demo) has its own pool classes that reject sizing options.
+_pool_options: dict[str, Any] = {} if IS_SQLITE else {
+    "pool_pre_ping": True,
+    "pool_size": 5,
+    "max_overflow": 15,
+    "pool_timeout": 30,
+}
+
+# asyncpg's own cache of prepared statements does not suit a pooler that hands each transaction another
+# connection. SQLAlchemy still names the ones it prepares, which Neon's pooler supports.
+_connect_args: dict[str, Any] = {}
 if "neon.tech" in settings.DATABASE_URL or "pooler" in settings.DATABASE_URL:
-    _CONNECT_ARGS = {"statement_cache_size": 0}
+    _connect_args = {"statement_cache_size": 0}
 
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
-    pool_pre_ping=True,
-    pool_size=5,
-    max_overflow=15,
-    pool_timeout=30,
-    connect_args=_CONNECT_ARGS,
+    connect_args=_connect_args,
+    **_pool_options,
 )
+
+# In JSON the character is written \u0000. After another backslash those six characters are only text.
+_NUL_IN_JSON = re.compile(r"(?<!\\)((?:\\\\)*)\\u0000")
+
+
+def without_nul(value: Any) -> Any:
+    """Postgres stores no NUL character, in text or in JSON, and one would fail the whole request."""
+    if isinstance(value, str) and ("\x00" in value or "\\u0000" in value):
+        return _NUL_IN_JSON.sub(r"\1", value.replace("\x00", ""))
+    return value
+
+
+@event.listens_for(engine.sync_engine, "before_cursor_execute", retval=True)
+def _strip_nul(conn, cursor, statement, parameters, context, executemany):
+    if isinstance(parameters, list):  # one tuple for each row
+        return statement, [tuple(map(without_nul, row)) for row in parameters]
+    return statement, tuple(map(without_nul, parameters))
+
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
@@ -47,11 +74,3 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             raise
         finally:
             await session.close()
-
-
-# ── Sync session (used by Stripe webhook handlers and other sync contexts) ──────
-_sync_url = settings.SYNC_DATABASE_URL or settings.DATABASE_URL.replace(
-    "postgresql+asyncpg://", "postgresql+psycopg://"
-)
-_sync_engine = create_engine(_sync_url, pool_pre_ping=True, pool_size=2, max_overflow=5)
-SyncSession = sessionmaker(bind=_sync_engine, class_=Session, expire_on_commit=False)
