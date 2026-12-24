@@ -1,6 +1,8 @@
 'use client'
 
 import { Loader2 } from 'lucide-react'
+import { action } from '@/components/shared/action'
+import { PANEL } from '@/components/shared/field'
 import {
   Dialog,
   DialogContent,
@@ -9,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { cn } from '@/lib/utils'
 
 interface Props {
   open: boolean
@@ -17,47 +20,35 @@ interface Props {
   pending?: boolean
   title?: string
   description?: string
+  /** The word on the button. */
+  confirm?: string
 }
+
+export const DESTRUCTIVE = 'border-destructive bg-destructive text-white hover:border-vermillion-ink hover:bg-vermillion-ink'
 
 export function DeleteDialog({
   open,
   onClose,
   onConfirm,
   pending = false,
-  title = 'Confirm deletion',
-  description = 'This action cannot be undone.',
+  title = 'Delete this?',
+  description = 'This cannot be undone.',
+  confirm = 'Delete',
 }: Props) {
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="rounded-none border-foreground bg-paper-card shadow-[8px_8px_0_#0a0a0a] sm:max-w-sm">
+      <DialogContent className={cn(PANEL, 'bg-paper-card sm:max-w-sm')}>
         <DialogHeader>
-          <DialogTitle
-            className="font-serif text-xl font-light italic leading-tight tracking-tightest"
-            style={{ fontVariationSettings: '"opsz" 144' }}
-          >
-            {title}
-          </DialogTitle>
-          <DialogDescription className="font-serif text-sm italic text-muted-foreground">
-            {description}
-          </DialogDescription>
+          <DialogTitle className="heading-display pr-8 text-xl">{title}</DialogTitle>
+          <DialogDescription className="pt-1 text-base leading-relaxed text-ink-mute">{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter className="flex-row justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={pending}
-            className="border border-foreground/20 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:bg-paper-soft disabled:opacity-50"
-          >
+          <button type="button" onClick={onClose} disabled={pending} className={action('secondary')}>
             Cancel
           </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={pending}
-            className="inline-flex items-center gap-2 border border-destructive bg-destructive px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-white transition-colors hover:bg-destructive/90 disabled:opacity-50"
-          >
-            {pending && <Loader2 className="h-3 w-3 animate-spin" />}
-            Delete
+          <button type="button" onClick={onConfirm} disabled={pending} className={action('primary', DESTRUCTIVE)}>
+            {pending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+            {confirm}
           </button>
         </DialogFooter>
       </DialogContent>

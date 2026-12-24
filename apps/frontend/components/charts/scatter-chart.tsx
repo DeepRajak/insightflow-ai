@@ -1,69 +1,33 @@
 'use client'
 
-import {
-  CartesianGrid,
-  ResponsiveContainer,
-  Scatter,
-  ScatterChart as RScatterChart,
-  Tooltip,
-  XAxis,
-  YAxis,
-  ZAxis,
-} from 'recharts'
+import { Scatter, ScatterChart as RScatterChart, ZAxis } from 'recharts'
 
-import {
-  INK,
-  INK_MUTE,
-  VERMILLION,
-  resolveAxes,
-  rowsToRecords,
-  toNumber,
-  type ChartProps,
-} from './types'
-import { tooltipStyle } from './shared-styles'
+import { grid, pointTooltip, xAxis, yAxis, type DrawProps } from './cartesian'
+import { SHAPES } from './series'
+import { CARD } from './types'
 
-interface Props extends Omit<ChartProps, 'data'> {
-  data?: Record<string, unknown>[]
-  rows?: unknown[][]
-}
-
-export function ScatterChart({ config, columns, rows, data, height = 280 }: Props) {
-  const records = data ?? rowsToRecords(rows ?? [], columns)
-  const { x, y } = resolveAxes(config, columns)
-  const cleaned = records.map((r) => ({
-    ...r,
-    [x]: toNumber(r[x]),
-    [y]: toNumber(r[y]),
-  })).filter((r) => r[x] != null && r[y] != null)
-
+export default function ScatterChart({ plan, width, height }: DrawProps) {
+  const many = plan.data.length > 300
   return (
-    <ResponsiveContainer width="100%" height={height}>
-      <RScatterChart margin={{ top: 8, right: 12, left: -8, bottom: 4 }}>
-        <CartesianGrid strokeDasharray="2 4" stroke={INK} strokeOpacity={0.08} />
-        <XAxis
-          type="number"
-          dataKey={x}
-          name={x}
-          tick={{ fontSize: 10, fontFamily: 'var(--font-plex-mono), monospace', fill: INK_MUTE }}
-          tickLine={false}
-          axisLine={{ stroke: INK, strokeOpacity: 0.3 }}
+    <RScatterChart width={width} height={height} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+      {grid}
+      {xAxis(plan)}
+      {yAxis(plan)}
+      <ZAxis range={[48, 48]} />
+      {pointTooltip(plan)}
+      {plan.series.map((s, i) => (
+        <Scatter
+          key={s.key}
+          name={s.label}
+          data={plan.series.length > 1 ? plan.data.filter((r) => r.group === s.key) : plan.data}
+          shape={SHAPES[i] ?? 'circle'}
+          fill={s.colour}
+          fillOpacity={many ? 0.45 : 0.8}
+          stroke={CARD}
+          strokeWidth={many ? 0 : 1}
+          isAnimationActive={false}
         />
-        <YAxis
-          type="number"
-          dataKey={y}
-          name={y}
-          tick={{ fontSize: 10, fontFamily: 'var(--font-plex-mono), monospace', fill: INK_MUTE }}
-          tickLine={false}
-          axisLine={false}
-          width={48}
-        />
-        <ZAxis range={[40, 40]} />
-        <Tooltip
-          contentStyle={tooltipStyle}
-          cursor={{ strokeDasharray: '4 4', stroke: INK, strokeOpacity: 0.2 }}
-        />
-        <Scatter data={cleaned} fill={VERMILLION} fillOpacity={0.7} stroke={VERMILLION} />
-      </RScatterChart>
-    </ResponsiveContainer>
+      ))}
+    </RScatterChart>
   )
 }

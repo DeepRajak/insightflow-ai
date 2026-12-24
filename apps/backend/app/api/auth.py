@@ -1,137 +1,270 @@
-"""Auth endpoints: register, login, refresh, me, logout."""
-from __future__ import annotations
+"""Accounts: sign up, sign in, sessions, passwords, and deleting an account.
 
-import uuid
+A wrong password here is 401 only when signing in. Elsewhere it is 400, because the site
+takes a 401 as "the session has ended".
+"""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
 from app.dependencies import get_current_user
+from app.middleware.rate_limit import (
+    client_address,
+    count_reset,
+    count_sign_in,
+    limiter,
+    remember_address,
+)
 from app.models.user import User
-from app.config import settings
 from app.schemas.auth import (
+    DeleteAccountRequest,
+    ForgotRequest,
+    ForgotResponse,
     GoogleSignInRequest,
     LoginRequest,
+    OptionsResponse,
+    PasswordChange,
+    ProfileChange,
     RefreshRequest,
     RegisterRequest,
+    ResetRequest,
     TokenResponse,
     UserResponse,
 )
+from app.services import account_service, delivery_service, google_auth
 from app.services.auth_service import (
+    EmailTaken,
+    address_confirmed,
     authenticate_user,
     create_user,
     get_user_by_email,
     get_user_by_id,
 )
-from app.utils.jwt import create_access_token, create_refresh_token, decode_token
-from app.utils.token_blocklist import is_revoked, revoke
+from app.utils.jwt import (
+    SESSION_ENDED,
+    bearer_token,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    fresh_from_google,
+    read_token,
+)
+from app.utils.security import verify_password
+from app.utils.token_blocklist import end_session, spend
 
 router = APIRouter()
 
+# One sentence for every failed sign-in. It names Google in each case, so it helps someone whose
+# password ended when they used Google and still does not tell which addresses have an account.
+NO_MATCH = (
+    "That email and password do not match. If you have used Google with this address, continue with Google."
+)
 
-def _tokens_for(user_id: uuid.UUID) -> TokenResponse:
+
+def _what_ended(ended: list[str], *, new_password: bool) -> str | None:
+    """Shown once, to whoever owns the address. It may have been their own account or a stranger's: we
+    cannot tell, so everything ended, and it says what and how to get it back.
+    """
+    others = ended[1:]
+    if not ended or new_password and not others:
+        return None
+    text = "This address had not been confirmed before." if new_password else (
+        "The old password for this address was never confirmed, so it no longer works. You can set a new one in Settings."
+    )
+    if others:
+        listed = ", ".join(others[:-1]) + " and " + others[-1] if len(others) > 1 else others[0]
+        text += (
+            f" In case someone else had set up this account, this ended too: {listed}. "
+            "What was yours can be set up again. Invite people on the Team page."
+        )
+    return text
+
+
+def _tokens_for(user: User, *, session_id: str | None = None, via_google: bool = False) -> TokenResponse:
     return TokenResponse(
-        access_token=create_access_token(user_id),
-        refresh_token=create_refresh_token(user_id),
+        access_token=create_access_token(user.id, user.token_version, via_google=via_google),
+        refresh_token=create_refresh_token(user.id, user.token_version, session_id),
+    )
+
+
+def _me(user: User) -> UserResponse:
+    return UserResponse(
+        id=user.id, name=user.name, email=user.email, provider=user.provider, plan=user.plan,
+        created_at=user.created_at, has_password=user.password is not None,
+        email_verified=address_confirmed(user),
+    )
+
+
+# ── Signing in ────────────────────────────────────────────────────────
+
+
+@router.get("/options", response_model=OptionsResponse)
+async def options() -> OptionsResponse:
+    """What this server can do, so the forms offer only that."""
+    return OptionsResponse(
+        google_client_id=google_auth.client_id(), email_reset=delivery_service.email_ready()
     )
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
-    existing = await get_user_by_email(db, payload.email)
-    if existing:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
-    user = await create_user(
-        db, name=payload.name, email=payload.email, password=payload.password
-    )
-    return _tokens_for(user.id)
+@limiter.limit("10/minute;40/hour", key_func=client_address)
+async def register(
+    request: Request, payload: RegisterRequest, db: AsyncSession = Depends(get_db)
+) -> TokenResponse:
+    taken = HTTPException(status.HTTP_409_CONFLICT, "There is already an account with that email. Sign in instead.")
+    if await get_user_by_email(db, payload.email):
+        raise taken
+    try:
+        user = await create_user(db, name=payload.name, email=payload.email, password=payload.password)
+    except EmailTaken as exc:
+        raise taken from exc
+    remember_address(request, user.email)
+    return _tokens_for(user)
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+@limiter.limit("10/minute", key_func=client_address)
+async def login(request: Request, payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    count_sign_in(request, payload.email)
     user = await authenticate_user(db, payload.email, payload.password)
     if not user:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
-    return _tokens_for(user.id)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, NO_MATCH)
+    remember_address(request, user.email)
+    await account_service.log(db, user, "auth.sign_in", "password")
+    await db.commit()
+    return _tokens_for(user)
 
 
 @router.post("/google", response_model=TokenResponse)
+@limiter.limit("10/minute", key_func=client_address)
 async def google_sign_in(
-    payload: GoogleSignInRequest, db: AsyncSession = Depends(get_db)
+    request: Request, payload: GoogleSignInRequest, db: AsyncSession = Depends(get_db)
 ) -> TokenResponse:
-    """Verify a Google ID-token and sign the user in (find-or-create).
-
-    Flow: frontend renders <GoogleLogin>, user authenticates, Google returns a
-    JWT `credential`. We verify its signature + audience against GOOGLE_CLIENT_ID,
-    then mint our own access/refresh tokens.
-    """
-    if not settings.GOOGLE_CLIENT_ID:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "Google sign-in is not configured on the server. Set GOOGLE_CLIENT_ID.",
-        )
-
-    # Imports kept local so the optional dep doesn't crash module load
-    from google.auth.transport import requests as g_requests
-    from google.oauth2 import id_token
-
+    """Sign in, or sign up, with a code or an ID token from Google."""
     try:
-        idinfo = id_token.verify_oauth2_token(
-            payload.credential,
-            g_requests.Request(),
-            settings.GOOGLE_CLIENT_ID,
-            clock_skew_in_seconds=10,
-        )
-    except ValueError as exc:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, f"Invalid Google credential: {exc}"
-        ) from exc
+        person = await google_auth.who_is(code=payload.code, credential=payload.credential)
+    except google_auth.GoogleRefused as exc:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
+    except google_auth.GoogleUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    user, ended = await account_service.sign_in_with_google(db, person)
+    remember_address(request, user.email)
+    tokens = _tokens_for(user, via_google=True)
+    tokens.notice = _what_ended(ended, new_password=False)
+    return tokens
 
-    email = (idinfo.get("email") or "").lower()
-    if not email or not idinfo.get("email_verified"):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google account email not verified")
-    name = idinfo.get("name") or email.split("@")[0]
 
-    user = await get_user_by_email(db, email)
-    if user is None:
-        user = await create_user(
-            db, name=name, email=email, password=None, provider="google"
-        )
-    elif user.provider != "google" and not user.password:
-        # Existing OAuth-only user from another provider — accept and update.
-        user.provider = "google"
-        await db.commit()
-
-    return _tokens_for(user.id)
+# ── Sessions ──────────────────────────────────────────────────────────
 
 
 @router.post("/refresh", response_model=TokenResponse)
-async def refresh(payload: RefreshRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
-    if await is_revoked(payload.refresh_token):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token revoked")
-    decoded = decode_token(payload.refresh_token, expected_kind="refresh")
-    user_id = uuid.UUID(decoded["sub"])
-    user = await get_user_by_id(db, user_id)
-    if not user:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
-    return _tokens_for(user.id)
+@limiter.limit("60/minute", key_func=client_address)
+async def refresh(request: Request, payload: RefreshRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    claims = decode_token(payload.refresh_token, expected_kind="refresh")
+    user = await get_user_by_id(db, claims["sub"])
+    current = user is not None and claims.get("ver", 0) == (user.token_version or 0)
+    if not current or not await spend(claims["sid"], claims["jti"], claims["exp"]):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, SESSION_ENDED)
+    return _tokens_for(user, session_id=claims["sid"])
+
+
+@router.post("/logout")
+async def logout(payload: RefreshRequest) -> dict[str, str]:
+    """Needs only the refresh token: by the time someone signs out, the access token is often old."""
+    claims = read_token(payload.refresh_token, "refresh")
+    if claims:
+        await end_session(claims["sid"])
+    return {"status": "logged_out"}
+
+
+# ── The account ───────────────────────────────────────────────────────
 
 
 @router.get("/me", response_model=UserResponse)
 async def me(user: User = Depends(get_current_user)) -> UserResponse:
-    return UserResponse.model_validate(user)
+    return _me(user)
 
 
-@router.post("/logout")
-async def logout(
-    payload: RefreshRequest,
-    user: User = Depends(get_current_user),
-) -> dict:
-    """Add the refresh-token to the Redis blocklist for its remaining lifetime."""
+@router.patch("/me", response_model=UserResponse)
+async def change_name(
+    payload: ProfileChange, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> UserResponse:
+    user.name = payload.name
+    await db.commit()
+    return _me(user)
+
+
+@router.delete("/me")
+@limiter.limit("10/minute")
+async def delete_me(
+    request: Request, payload: DeleteAccountRequest, background: BackgroundTasks,
+    user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    if payload.confirm_email.strip().lower() != user.email:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Type {user.email} to confirm.")
+    if user.password:
+        if not payload.password:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter your password to delete the account.")
+        if not await verify_password(payload.password, user.password):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "That is not your password.")
     try:
-        decoded = decode_token(payload.refresh_token, expected_kind="refresh")
-        await revoke(payload.refresh_token, expires_at_epoch=int(decoded["exp"]))
-    except HTTPException:
-        pass
-    return {"status": "logged_out"}
+        files = await account_service.delete_account(db, user)
+    except account_service.StillShared as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    background.add_task(account_service.remove_files, files)
+    return {"status": "deleted"}
+
+
+# ── Passwords ─────────────────────────────────────────────────────────
+
+
+@router.put("/password", response_model=TokenResponse)
+@limiter.limit("10/minute")
+async def set_password(
+    request: Request, payload: PasswordChange,
+    user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+) -> TokenResponse:
+    """Change the password, or set the first one. Every other session ends."""
+    if user.password and payload.current_password is not None:
+        if not await verify_password(payload.current_password, user.password):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "That is not your current password.")
+    elif not fresh_from_google(bearer_token(request.headers.get("authorization"))):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Enter your current password." if user.password else
+            "Sign out and sign in with Google again, then set the password within ten minutes.",
+        )
+    try:
+        await account_service.set_password(db, user, payload.new_password)
+    except account_service.AccountChanged as exc:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
+    return _tokens_for(user)
+
+
+@router.post("/password/forgot", response_model=ForgotResponse)
+@limiter.limit("5/minute;20/hour", key_func=client_address)
+async def forgot_password(
+    request: Request, payload: ForgotRequest, background: BackgroundTasks, db: AsyncSession = Depends(get_db)
+) -> ForgotResponse:
+    """The same answer whether or not the address has an account."""
+    count_reset(payload.email)
+    ready = delivery_service.email_ready()
+    user = await get_user_by_email(db, payload.email)
+    if ready and user:
+        background.add_task(account_service.send_reset, **account_service.reset_email_for(user))
+    return ForgotResponse(email_reset=ready)
+
+
+@router.post("/password/reset", response_model=TokenResponse)
+@limiter.limit("10/minute", key_func=client_address)
+async def reset_password(
+    request: Request, payload: ResetRequest, db: AsyncSession = Depends(get_db)
+) -> TokenResponse:
+    try:
+        user, ended = await account_service.reset_password(db, payload.token, payload.new_password)
+    except account_service.ResetRefused as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    tokens = _tokens_for(user)
+    tokens.notice = _what_ended(ended, new_password=True)
+    return tokens

@@ -1,0 +1,30 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api-local",
+      "runtimeExecutable": "apps/backend/.venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "apps/backend/scripts/run_local.py"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "apps/frontend/scripts/dev-local.mjs"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "web-built",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "apps/frontend/scripts/dev-local.mjs",
+        "start"
+      ],
+      "port": 3000
+    }
+  ]
+}

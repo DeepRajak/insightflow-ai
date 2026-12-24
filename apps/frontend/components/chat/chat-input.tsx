@@ -1,59 +1,65 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
-import { ArrowRight, Loader2 } from 'lucide-react'
+import { ArrowUp, Square } from 'lucide-react'
+import { useEffect, type KeyboardEvent, type RefObject } from 'react'
+
+import { action } from '@/components/shared/action'
 
 interface Props {
-  onSubmit: (text: string) => void
-  disabled?: boolean
-  placeholder?: string
+  box: RefObject<HTMLTextAreaElement | null>
+  label: string
+  value: string
+  onChange: (text: string) => void
+  onSend: () => void
+  /** A question is on its way. The box stays open for the next one; it can be sent once this is answered. */
+  busy: boolean
+  onStop: () => void
 }
 
-export function ChatInput({ onSubmit, disabled, placeholder = 'Ask a question of your data…' }: Props) {
-  const [text, setText] = useState('')
+const TALLEST = 160
 
-  function submit(e: FormEvent) {
+export function ChatInput({ box, label, value, onChange, onSend, busy, onStop }: Props) {
+  // As tall as the question, up to a limit.
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(TALLEST, el.scrollHeight)}px`
+  }, [box, value])
+
+  function onKeyDown(e: KeyboardEvent) {
+    // While typing Japanese or Chinese, Enter picks a word. Safari says so only with the number 229.
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
     e.preventDefault()
-    const t = text.trim()
-    if (!t || disabled) return
-    onSubmit(t)
-    setText('')
+    onSend()
   }
 
   return (
-    <form
-      onSubmit={submit}
-      className="group relative flex items-center gap-3 border border-foreground/30 bg-paper-card px-4 py-3 transition-all focus-within:border-vermillion focus-within:shadow-[4px_4px_0_#0a0a0a]"
-    >
-      <span className="hidden font-serif text-xl italic text-vermillion sm:inline" aria-hidden>
-        ?
-      </span>
-
-      <input
-        type="text"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        disabled={disabled}
-        placeholder={placeholder}
-        autoFocus
-        autoComplete="off"
-        className="flex-1 border-0 bg-transparent text-base placeholder:font-serif placeholder:italic placeholder:text-muted-foreground focus:outline-none focus:ring-0 disabled:opacity-50"
-      />
-
-      <button
-        type="submit"
-        disabled={disabled || !text.trim()}
-        className="group inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-background transition-colors hover:bg-vermillion hover:border-vermillion disabled:opacity-40"
-      >
-        {disabled ? (
-          <Loader2 className="h-3 w-3 animate-spin" />
+    <form onSubmit={(e) => { e.preventDefault(); onSend() }}>
+      <label htmlFor="question" className="block truncate text-sm font-medium">{label}</label>
+      <div className="mt-1.5 flex items-end gap-2 border border-ink bg-paper-card p-2 focus-within:outline focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-ink">
+        <textarea
+          id="question"
+          ref={box}
+          rows={1}
+          maxLength={2000}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={onKeyDown}
+          enterKeyHint="send"
+          autoComplete="off"
+          className="min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-base leading-6 outline-none"
+        />
+        {busy ? (
+          <button type="button" onClick={onStop} className={action('secondary', 'shrink-0 px-4 py-2')}>
+            <Square className="h-3.5 w-3.5" aria-hidden /> Stop
+          </button>
         ) : (
-          <>
-            Ask
-            <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
-          </>
+          <button type="submit" disabled={!value.trim()} className={action('primary', 'shrink-0 px-4 py-2')}>
+            <ArrowUp className="h-4 w-4" aria-hidden /> Ask
+          </button>
         )}
-      </button>
+      </div>
     </form>
   )
 }

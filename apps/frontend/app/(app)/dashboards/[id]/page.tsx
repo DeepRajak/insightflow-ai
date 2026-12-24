@@ -1,298 +1,284 @@
 'use client'
 
-import { use, useEffect, useMemo, useState } from 'react'
+import { Pencil } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { motion } from 'framer-motion'
-import {
-  ArrowLeft,
-  Check,
-  Copy,
-  Globe,
-  Loader2,
-  Lock,
-  Pencil,
-  Save,
-  Trash2,
-} from 'lucide-react'
+import { use, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import {
-  DashboardCanvas,
-  WidgetSidebar,
-  genId,
-  type Widget,
-} from '@/components/dashboard'
+import { AddDialog, type AddKind } from '@/components/dashboard/add-dialog'
+import { Board, BoardHolder } from '@/components/dashboard/board'
+import { BoardEditor } from '@/components/dashboard/board-editor'
+import { dataDate, longDay } from '@/components/dashboard/dates'
+import { EmptyBoard } from '@/components/dashboard/empty-board'
+import { ShareDialog } from '@/components/dashboard/share-dialog'
+import { contentOf, genId, hasContent, isBlankNote, titleOf, type FigureWidget, type Widget } from '@/components/dashboard/types'
+import { useTitle } from '@/components/dashboard/use-title'
+import { action } from '@/components/shared/action'
 import { DeleteDialog } from '@/components/shared/delete-dialog'
-import {
-  useDashboard,
-  useDeleteDashboard,
-  useToggleShare,
-  useUpdateDashboard,
-} from '@/hooks/use-dashboards'
-import { ApiError } from '@/lib/api'
+import { PageHead } from '@/components/shared/page-head'
+import { WakingNotice } from '@/components/shared/waking'
+import { useBoardDraft, useDashboard, useDeleteDashboard, type BoardDraft } from '@/hooks/use-dashboards'
+import { useWorkspace } from '@/hooks/use-workspace'
+import { ApiError, type DashboardDetail } from '@/lib/api'
 
-export default function DashboardBuilderPage({
-  params,
-}: {
-  params: Promise<{ id: string }>
-}) {
+export default function DashboardPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const router = useRouter()
-  const { data, isLoading } = useDashboard(id)
-  const update = useUpdateDashboard(id)
-  const remove = useDeleteDashboard()
-  const share = useToggleShare(id)
+  const { data, error, isFetching, refetch } = useDashboard(id)
 
-  const [widgets, setWidgets] = useState<Widget[]>([])
-  const [name, setName] = useState('')
-  const [editingName, setEditingName] = useState(false)
-  const [dirty, setDirty] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
-
-  useEffect(() => {
-    if (data) {
-      const hydrated = (data.widgets ?? []).map((w, i) => ({
-        ...(w as object),
-        id: (w as { id?: string }).id ?? genId(),
-        size: (w as { size?: number }).size ?? 6,
-      })) as Widget[]
-      setWidgets(hydrated)
-      setName(data.name)
-      setDirty(false)
-    }
-  }, [data])
-
-  const totalWidgets = widgets.length
-
-  function handleChange(next: Widget[]) {
-    setWidgets(next)
-    setDirty(true)
-  }
-
-  function addChart(queryId: string) {
-    handleChange([
-      ...widgets,
-      { id: genId(), type: 'chart', query_id: queryId, size: 6 },
-    ])
-  }
-
-  function addKpi() {
-    handleChange([
-      ...widgets,
-      {
-        id: genId(),
-        type: 'kpi_card',
-        size: 4,
-        config: { label: 'NEW METRIC', value: '0' },
-      },
-    ])
-  }
-
-  function addText() {
-    handleChange([
-      ...widgets,
-      {
-        id: genId(),
-        type: 'text',
-        size: 6,
-        config: { body: '' },
-      },
-    ])
-  }
-
-  function addFilter() {
-    handleChange([
-      ...widgets,
-      {
-        id: genId(),
-        type: 'filter',
-        size: 12,
-        config: { label: 'Filter', field: '', kind: 'select' },
-      },
-    ])
-  }
-
-  async function save() {
-    try {
-      const layout = widgets.map(({ id: wid, type, size, ...rest }) => {
-        if (type === 'chart') {
-          const c = rest as Record<string, unknown>
-          return { id: wid, type, size, query_id: c.query_id }
-        }
-        return { id: wid, type, size, ...rest }
-      })
-      await update.mutateAsync({ name, layout_json: layout })
-      setDirty(false)
-      toast.success('Dashboard saved')
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Save failed')
-    }
-  }
-
-  async function handleShare() {
-    try {
-      const updated = await share.mutateAsync()
-      toast.success(updated.is_public ? 'Public link enabled' : 'Public link disabled')
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Could not toggle sharing')
-    }
-  }
-
-  function copyLink() {
-    if (!data?.public_slug) return
-    const url = `${window.location.origin}/d/${data.public_slug}`
-    navigator.clipboard.writeText(url)
-    toast.success('Public link copied')
-  }
-
-  if (isLoading) {
-    return <div className="h-96 animate-pulse border border-foreground/10 bg-paper-soft" />
-  }
-  if (!data) {
+  // Deleted, though a copy from before may still be in memory.
+  const gone = error instanceof ApiError && error.status === 404
+  if (data && !gone) return <Open key={id} board={data} fetching={isFetching} refetch={() => void refetch()} />
+  if (error) {
     return (
-      <div className="border border-destructive/40 p-6">
-        <p className="font-mono text-xs uppercase tracking-[0.18em] text-destructive">
-          Dashboard not found.
+      <div role="alert" className="max-w-lg py-10">
+        <h1 className="heading-display text-4xl">{gone ? 'This dashboard is not here' : 'This dashboard did not load'}</h1>
+        <p className="mt-3 text-ink-mute">
+          {gone ? 'It may have been deleted, or it belongs to another workspace.' : 'Nothing is lost. The server may still be waking up.'}
         </p>
+        {gone ? (
+          <Link href="/dashboards" className={action('secondary', 'mt-6')}>All dashboards</Link>
+        ) : (
+          <button type="button" onClick={() => refetch()} className={action('secondary', 'mt-6')}>Try again</button>
+        )}
       </div>
     )
   }
+  return (
+    <div className="space-y-8">
+      <div className="h-9" />
+      <div className="h-32 border-b border-ink">
+        <div className="h-16 max-w-lg animate-pulse bg-ink/10" />
+        <WakingNotice pending className="mt-3" />
+      </div>
+      <BoardHolder />
+    </div>
+  )
+}
+
+/** What the add dialog is open for: adding, or pointing an existing figure at a measure. */
+type Adding = { kind: AddKind; figure?: FigureWidget } | null
+
+function Open({ board, fetching, refetch }: { board: DashboardDetail; fetching: boolean; refetch: () => void }) {
+  const { canEdit } = useWorkspace()
+  const draft = useBoardDraft(board)
+  const content = useMemo(() => contentOf(board), [board])
+  const [adding, setAdding] = useState<Adding>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [toasts] = useState(() => new Set<string | number>())
+  const addButton = useRef<HTMLButtonElement>(null)
+  useTitle(draft.name)
+
+  // Saved at once, because its content comes from the server.
+  const add = (...widgets: Widget[]) => draft.change({ widgets: [...draft.latest().widgets, ...widgets] }, true)
+
+  function addNote() {
+    const id = genId()
+    draft.change({ widgets: [...draft.latest().widgets, { id, type: 'text', size: 6, config: {} }] })
+    setEditing(id)
+  }
+
+  function remove(widget: Widget) {
+    const at = draft.latest().widgets.findIndex((w) => w.id === widget.id)
+    if (at < 0) return
+    draft.change({ widgets: draft.latest().widgets.filter((w) => w.id !== widget.id) })
+    setTimeout(() => addButton.current?.focus({ preventScroll: true }))
+    const id = toast(`Removed ${titleOf(widget, content) ?? 'the note'}`, {
+      duration: 10_000,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          const now = draft.latest().widgets
+          if (!now.some((w) => w.id === widget.id)) draft.change({ widgets: [...now.slice(0, at), widget, ...now.slice(at)] })
+        },
+      },
+    })
+    toasts.add(id)
+  }
+  // An undo after leaving would bring back this version of the page over a newer one.
+  useEffect(() => () => toasts.forEach((id) => toast.dismiss(id)), [toasts])
+
+  function follow(figure: FigureWidget, config: FigureWidget['config']) {
+    // A new id, so the value of the old measure is never shown under the new name.
+    const next: FigureWidget = { ...figure, id: genId(), config: { ...config, view: figure.config.view ?? config.view } }
+    draft.change({ widgets: draft.latest().widgets.map((w) => (w.id === figure.id ? next : w)) }, true)
+    setAdding(null)
+  }
+
+  const shared = board.is_public && board.public_slug
+  const empty = !draft.widgets.some((w) => canEdit || !isBlankNote(w))
+  const facts = [
+    board.as_of && draft.widgets.some((w) => w.type !== 'text' && hasContent(w, content)) && `${dataDate(board.as_of)}.`,
+    canEdit && shared && `Anyone with the link can see this${board.share_expires_at ? ` until ${longDay(board.share_expires_at)}` : ''}.`,
+  ].filter(Boolean)
 
   return (
     <div className="space-y-8">
-      {/* Back */}
-      <Link
-        href="/dashboards"
-        className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground hover:text-vermillion"
-      >
-        <ArrowLeft className="h-3 w-3" /> All dashboards
-      </Link>
-
-      {/* Title bar */}
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-foreground/20 pb-4">
-        <div className="min-w-0 flex-1">
-          <span className="eyebrow">Composition · {totalWidgets} widgets</span>
-          {editingName ? (
-            <input
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value)
-                setDirty(true)
-              }}
-              onBlur={() => setEditingName(false)}
-              autoFocus
-              aria-label="Dashboard name"
-              className="mt-2 block w-full max-w-3xl border-0 border-b-2 border-vermillion bg-transparent px-0 font-serif text-4xl font-light italic leading-tight tracking-tightest focus:outline-none focus:ring-0 sm:text-5xl"
-            />
-          ) : (
-            <h1
-              onClick={() => setEditingName(true)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => e.key === 'Enter' && setEditingName(true)}
-              aria-label={`Dashboard name: ${name}. Click to edit.`}
-              className="heading-display mt-2 inline-flex cursor-text items-center gap-3 text-4xl leading-section sm:text-5xl"
-            >
-              {name}
-              <Pencil className="h-4 w-4 text-muted-foreground" />
-            </h1>
-          )}
-        </div>
-
-        {/* Action bar */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleShare}
-            disabled={share.isPending}
-            className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:border-foreground disabled:opacity-50"
-            aria-label={data.is_public ? 'Disable public sharing' : 'Enable public sharing'}
-          >
-            {data.is_public ? (
-              <>
-                <Globe className="h-3 w-3 text-forest" /> Public
-              </>
-            ) : (
-              <>
-                <Lock className="h-3 w-3" /> Private
-              </>
+      <PageHead
+        back={{ href: '/dashboards', label: 'Dashboards' }}
+        title={<Title name={draft.name} onChange={canEdit ? (name) => draft.change({ name }, true) : undefined} />}
+        actions={canEdit && (
+          <>
+            <SaveWord draft={draft} />
+            {!empty && (
+              <button ref={addButton} type="button" onClick={() => setAdding({ kind: 'figure' })} className={action()}>
+                Add a figure or chart
+              </button>
             )}
-          </button>
-
-          {data.is_public && data.public_slug && (
-            <button
-              type="button"
-              onClick={copyLink}
-              className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:border-foreground"
-            >
-              <Copy className="h-3 w-3" />
-              Copy /d/{data.public_slug}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowDeleteDialog(true)}
-            className="inline-flex items-center gap-2 border border-foreground/40 bg-paper-card px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] transition-colors hover:border-destructive hover:text-destructive"
-          >
-            <Trash2 className="h-3 w-3" />
-            Delete
-          </button>
-
-          <button
-            type="button"
-            onClick={save}
-            disabled={!dirty || update.isPending}
-            className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-background transition-colors hover:bg-vermillion hover:border-vermillion disabled:opacity-40"
-          >
-            {update.isPending ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : dirty ? (
-              <Save className="h-3 w-3" />
-            ) : (
-              <Check className="h-3 w-3" />
-            )}
-            {update.isPending ? 'Saving' : dirty ? 'Save changes' : 'Saved'}
-          </button>
-        </div>
-      </header>
-
-      {/* Layout: sidebar + canvas */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="grid gap-8 lg:grid-cols-[260px_1fr]"
+            {!empty && <button type="button" onClick={addNote} className={action('secondary')}>Add a note</button>}
+            <ShareDialog board={board} flush={draft.flush}>
+              <button type="button" className={action('secondary')}>Share</button>
+            </ShareDialog>
+          </>
+        )}
       >
-        <WidgetSidebar
-          onAddChart={addChart}
-          onAddKpi={addKpi}
-          onAddText={addText}
-          onAddFilter={addFilter}
+        {facts.join(' ')}
+      </PageHead>
+      {canEdit && <SaveProblem draft={draft} />}
+
+      {empty ? (
+        canEdit ? (
+          <EmptyBoard onStart={(w) => add(...w)} onAdd={(kind) => setAdding({ kind })} onNote={addNote} />
+        ) : (
+          <p className="py-10 text-lg text-ink-mute">Nothing has been put on this dashboard yet.</p>
+        )
+      ) : canEdit ? (
+        <BoardEditor
+          draft={draft}
+          content={content}
+          pending={fetching || draft.status.state === 'saving'}
+          editing={editing}
+          onEdit={setEditing}
+          onChoose={(figure) => setAdding({ kind: 'figure', figure })}
+          onRetry={() => void draft.flush().then((saved) => saved && refetch())}
+          onRemove={remove}
         />
-        <DashboardCanvas widgets={widgets} onChange={handleChange} editable />
-      </motion.div>
+      ) : (
+        <Board widgets={draft.widgets} content={content} />
+      )}
 
+      {canEdit && (
+        <AddDialog
+          kind={adding?.kind ?? null}
+          onKind={(kind) => setAdding({ kind })}
+          onClose={() => setAdding(null)}
+          widgets={draft.widgets}
+          onAdd={(w) => add(w)}
+          onReplace={adding?.figure && ((config) => follow(adding.figure as FigureWidget, config))}
+        />
+      )}
+      {canEdit && <div className="border-t border-ink/20 pt-6"><Delete board={board} draft={draft} /></div>}
+    </div>
+  )
+}
+
+/** The dashboard's name. For editors it is a button that turns into a field. */
+function Title({ name, onChange }: { name: string; onChange?: (name: string) => void }) {
+  const [typed, setTyped] = useState<string | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
+
+  if (!onChange) return name
+  if (typed === null) {
+    return (
+      <button
+        ref={button}
+        type="button"
+        onClick={() => setTyped(name)}
+        className="group max-w-full break-words text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+      >
+        {name}
+        <span className="sr-only">, rename</span>
+        <Pencil className="ml-3 inline h-5 w-5 align-baseline text-ink-mute group-hover:text-ink" aria-hidden />
+      </button>
+    )
+  }
+
+  function finish(keep: boolean, back = false) {
+    const next = typed?.trim()
+    if (keep && next && next !== name) onChange?.(next)
+    setTyped(null)
+    if (back) setTimeout(() => button.current?.focus())
+  }
+  return (
+    <input
+      autoFocus
+      aria-label="Name of this dashboard"
+      maxLength={255}
+      value={typed}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') finish(true, true)
+        if (e.key === 'Escape') finish(false, true)
+      }}
+      className="block w-[32rem] max-w-full border-b-2 border-ink bg-transparent focus:outline-none"
+    />
+  )
+}
+
+/** Beside the buttons, while all is well. */
+function SaveWord({ draft }: { draft: BoardDraft }) {
+  const wrong = draft.clash || draft.status.state === 'failed'
+  return (
+    <p role="status" className="mr-1 text-sm text-ink-mute">
+      {wrong ? 'Not saved' : draft.status.state === 'saving' ? 'Saving…' : 'Saved'}
+    </p>
+  )
+}
+
+function SaveProblem({ draft }: { draft: BoardDraft }) {
+  const { state, error } = draft.status
+  if (draft.clash) {
+    return (
+      <div role="alert" className="border-l-2 border-ink pl-4">
+        <p className="max-w-prose">
+          Someone else changed this dashboard after you opened it, so your last changes are not saved. They stay on this
+          page until you choose.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-3">
+          <button type="button" onClick={draft.clash.takeTheirs} disabled={state === 'saving'} className={action('small')}>Open their version and drop my changes</button>
+          <button type="button" onClick={draft.clash.keepMine} disabled={state === 'saving'} className={action('small')}>Save mine over theirs</button>
+        </div>
+      </div>
+    )
+  }
+  if (state !== 'failed') return null
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-l-2 border-ink pl-4">
+      <p>The last changes are not saved. {error}</p>
+      <button type="button" onClick={() => void draft.flush()} className={action('small')}>Save again</button>
+    </div>
+  )
+}
+
+function Delete({ board, draft }: { board: DashboardDetail; draft: BoardDraft }) {
+  const router = useRouter()
+  const remove = useDeleteDashboard()
+  const [asking, setAsking] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setAsking(true)} className={action('quiet')}>Delete this dashboard</button>
       <DeleteDialog
-        open={showDeleteDialog}
-        onClose={() => setShowDeleteDialog(false)}
+        open={asking}
+        onClose={() => setAsking(false)}
         pending={remove.isPending}
-        title={`Delete "${data.name}"?`}
-        description="This dashboard and all its widgets will be permanently removed."
-        onConfirm={() => {
-          remove.mutate(id, {
+        title={`Delete "${draft.name}"?`}
+        description="The dashboard and any public link to it will be gone for good. The data and the answers stay."
+        onConfirm={() =>
+          remove.mutate(board.id, {
             onSuccess: () => {
-              toast.success('Deleted')
+              draft.drop()
+              toast.success('Dashboard deleted')
               router.push('/dashboards')
             },
             onError: (e) => {
-              toast.error(e instanceof ApiError ? e.message : 'Delete failed')
-              setShowDeleteDialog(false)
+              setAsking(false)
+              toast.error(e instanceof ApiError && e.status < 500 ? e.message : 'It was not deleted. Try again in a moment.')
             },
           })
-        }}
+        }
       />
-    </div>
+    </>
   )
 }

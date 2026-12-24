@@ -1,157 +1,189 @@
-# InsightFlow AI
+# InsightFlow
 
-> AI-powered data analytics SaaS. Upload data, ask in plain English, get a chart
-> + insight + the SQL trail to prove it. Plus a proactive insights agent and an
-> MCP server so external AI agents can use your workspace as a tool.
+[![CI](https://github.com/DeepRajak/insightflow-ai/actions/workflows/test.yml/badge.svg)](https://github.com/DeepRajak/insightflow-ai/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-black.svg)](./LICENSE)
 
-![Profile B — Bootstrap, $0/mo](https://img.shields.io/badge/profile-bootstrap-vermillion)
-![Backend: FastAPI 0.115](https://img.shields.io/badge/backend-FastAPI%200.115-blue)
-![Frontend: Next.js 15](https://img.shields.io/badge/frontend-Next.js%2015-black)
+**The analyst that shows its receipts.** Upload a spreadsheet of sales, orders or costs. InsightFlow finds the
+week or month that moved, shows which product or region it sits in, runs checks that could prove it wrong, and
+links each figure to the query behind it.
 
----
+![The landing page: black columns for each week of sales, the last one marked in red](./docs/images/landing.jpg)
 
-## Quick links
+<!-- Live site: put the address here once it is deployed. -->
 
 | | |
 |---|---|
-| 📘 [Product PRD](./InsightFlow_AI_Complete_PRD.md) | Full feature spec (v3.0) |
-| 🛠️ [Build Directive](./MASTER_IMPLEMENTATION_DIRECTIVE.md) | How to build each phase |
-| 🚀 [Deploy Guide](./DEPLOY.md) | Profile B deployment (no-CC, $0/mo) |
-| 🧩 [Project Skills](./SKILLS.md) | Claude Code skills for ongoing dev |
-| 🧪 [Backend tests](./apps/backend/tests/) | pytest + sqlparse fuzz suite |
+| [What it does](#what-it-does) | [How often is it right?](#how-often-is-it-right) Measured, with the misses |
+| [Three hard problems](#three-hard-problems) | [Run it](#run-it) without Docker, cloud accounts or an AI key |
+| [Architecture](./docs/ARCHITECTURE.md) | [What is still weak](./docs/REVIEW.md) and [what comes next](./docs/ROADMAP.md) |
 
 ---
 
-## What's in the box
+## What it does
 
-**For end users**
-- 📁 Upload CSV / XLSX / Parquet, or connect Postgres / MySQL / REST API
-- ⚡ Auto-cleaned + EDA-analyzed + semantic layer in < 30 s
-- 💬 Chat with your data — NL → SQL → chart + insight, all cached
-- 📊 8 chart types (bar, line, area, pie, scatter, histogram, heatmap, box)
-- 🎨 Drag-and-drop dashboard builder with public share links
-- 📄 PDF report generator (executive summary + KPIs + insights + preview)
-- 🔔 Proactive insights — anomalies + trends pushed on a schedule
-- 🔌 MCP server — use your workspace from Claude Desktop, Cursor, etc.
+1. **Finds the change.** Each load is compared with the ones before. A move outside the usual range goes on the
+   Brief, the front page, with the query that found it.
+2. **Works out where it sits.** Region, then product, then whatever else the table holds. It says "accounts for",
+   never "caused": the data shows where, not why.
+3. **Tries to prove itself wrong.** Is the period finished? Is data missing? Is it one large order? Is it inside
+   normal movement? Would another analyst, making other reasonable choices, get the same answer?
+4. **Remembers the ending.** Someone writes down what it turned out to be, and the next investigation of the same
+   place shows it.
 
-**For developers**
-- Modular monolith (FastAPI services + Next.js App Router)
-- Profile-gated runtime (`bootstrap` ↔ `production` via env vars)
-- pgvector query cache + Anthropic-style prompt caching (when Profile A)
-- AST-based SQL safety (sqlparse, not regex) with fuzz tests
-- 8 reusable chart components, 6 dashboard widget types
-- 12 hooks for TanStack Query state
-- 6 Claude Code skills encoding the build conventions
+Around that: questions in plain English, a checker for the figures in a report you are about to send, goals with a
+tested forecast range, dashboards, shared links that end after 30 days by default, roles and an activity log, the Brief by email, Slack or
+webhook, and an [MCP](https://modelcontextprotocol.io) server for Claude, Cursor and other clients. It reads CSV, Excel and Parquet files, Postgres,
+MySQL, and web addresses.
 
----
+| An investigation, with a stamp that comes from its checks | The checks that try to overturn it |
+|---|---|
+| ![An investigation: revenue fell 12.6% in one week](./docs/images/investigation.jpg) | ![The list of checks and what each one found](./docs/images/checks.jpg) |
+| **A report checked against the data: two figures are wrong** | **A question, its answer and how it was checked** |
+| ![A report with two wrong figures marked](./docs/images/report-check.jpg) | ![An answer in one large figure, with a link to the query](./docs/images/ask.jpg) |
 
-## Local development
-
-```powershell
-git clone <repo-url>
-cd insightflow-ai
-Copy-Item .env.example .env
-# Edit .env — minimum required: GOOGLE_GEMINI_API_KEY + JWT_SECRET_KEY + ENCRYPTION_KEY
-
-docker compose -f docker/docker-compose.yml up -d
-docker compose -f docker/docker-compose.yml exec backend alembic upgrade head
-
-# Frontend: http://localhost:3000
-# Backend:  http://localhost:8000  (docs at /docs)
-# MinIO:    http://localhost:9001  (minioadmin / minioadmin)
-```
-
-After installing new frontend deps (dnd-kit, monaco):
-```powershell
-docker compose -f docker/docker-compose.yml exec frontend npm install --legacy-peer-deps
-```
-
-After installing new backend deps (aiosqlite for tests):
-```powershell
-docker compose -f docker/docker-compose.yml exec backend pip install -r requirements.txt
-```
-
-Run tests:
-```powershell
-docker compose -f docker/docker-compose.yml exec backend pytest -v
-```
+The pictures show made-up data.
 
 ---
 
-## Architecture
+## How often is it right?
+
+Measured on 24 December 2026 on made-up shops where the truth is known. The page at `/accuracy` shows the same
+figures and lets anyone hide a change and watch the engine look for it.
+
+| Test | Result |
+|---|---|
+| Hidden changes worth 5% of sales or more, named exactly | 312 of 366 |
+| All hidden changes, including very small ones, named exactly | 440 of 864 |
+| Hidden changes where it named the wrong place | 14 of 864 |
+| Shops with nothing hidden where it still reported something | 24 of 480 |
+| Plain-language questions, 8 of them unanswerable (Gemini 3.5 Flash-Lite) | 39 of 40 |
+| Wrong figures caught in short test reports, with 64 of 64 right ones confirmed | 64 of 64 |
+
+![The accuracy page: how often a hidden change was named exactly, by its size](./docs/images/accuracy.jpg)
+
+What these do not show: the shops are one kind of made-up table, the tool and the test were built together, and the
+report sentences were also used to fix the checker before it ran again on new shops. Real data will be harder.
+To repeat it, from `apps/backend`: `python scripts/measure_accuracy.py all`.
+
+---
+
+## Three hard problems
+
+**A language model is a poor place to do arithmetic.** So it does not find the change. Fixed code writes the SQL,
+DuckDB runs it, and the same file gives the same finding every time, with or without an AI key. The model may add up
+to two sentences, which are marked. A sentence is dropped when a figure in it cannot be found in the results.
+
+**Checking a report must not lead the witness.** Ask a model "is 12.6% right?" and it tends to agree. So every
+figure is blanked out first. The model sees only the sentence with a gap and writes a query for the gap. Code runs
+it and compares the result with what the report says.
+
+**SQL written by a model, or by a visitor, runs on a server with 512 MB.** Each query must be
+a single read-only statement, and the connection holds one table. DuckDB runs with file and network access switched
+off, a memory limit and a time limit.
+Columns that look like names, emails or phone numbers are replaced with stand-ins in the copy the model works on.
+
+---
+
+## Run it
+
+You need Python 3.12 and Node 22.
+
+```powershell
+cd apps/backend
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+.venv/Scripts/python.exe scripts/run_local.py      # API on :8000, SQLite and a local folder
+```
+
+```powershell
+cd apps/frontend
+npm ci
+npm run dev:local                                  # site on :3000, talks to the local API
+```
+
+The commands are for PowerShell. On macOS or Linux, use `.venv/bin/python` in place of `.venv/Scripts/python.exe`.
+
+Create an account and choose **Try a sample shop**. Only the AI and Google sign-in keys are read from `.env`, and both
+are optional: investigations run without an AI key and are written by rule.
+
+### Tests
+
+```powershell
+cd apps/backend; .venv/Scripts/python.exe -m pytest -q
+```
+
+The browser test makes a first visit, from sign-up to a shared dashboard. It needs Chrome, and no keys:
+
+```powershell
+cd apps/backend; .venv/Scripts/python.exe scripts/run_local.py   # one window
+cd apps/frontend; npm run build:local; npm run start:local       # another
+cd apps/frontend; npm run test:browser                           # a third
+```
+
+### With Docker
+
+```powershell
+Copy-Item .env.example .env      # then set JWT_SECRET_KEY, ENCRYPTION_KEY and, for the AI parts, GOOGLE_GEMINI_API_KEY
+Copy-Item apps/frontend/.env.local.example apps/frontend/.env.local   # replaces the one you may have
+docker compose up -d
+docker compose exec backend alembic upgrade head
+```
+
+The site is on `localhost:3000`, the API on `localhost:8000` with its reference at `/docs`.
+
+---
+
+## How it is built
+
+```mermaid
+flowchart LR
+  person([Person]) --> site[Next.js site]
+  agent([AI assistant]) -- MCP --> api
+  site --> api[FastAPI, one process]
+  api --> pg[(Postgres<br/>accounts, results)]
+  api --> files[(File storage<br/>one Parquet file per load)]
+  files --> duck[DuckDB, locked<br/>does all arithmetic]
+  duck --> engine[Investigation engine<br/>fixed code]
+  engine --> api
+  api -. question, private values hidden .-> llm[Gemini]
+  llm -. SQL and sentences .-> check{SQL and<br/>figure checks}
+  check --> duck
+```
+
+| | |
+|---|---|
+| Site | Next.js 15, React 19, Tailwind, TanStack Query, plain three.js for the 3D columns |
+| API | FastAPI, SQLAlchemy 2 (async), Pydantic 2, Alembic |
+| Data | DuckDB and Polars on one cleaned Parquet file per dataset; Postgres for everything else |
+| AI | Gemini, behind one small interface, with a daily budget per workspace and a rule-based answer when it is out |
+| Planned hosting | Vercel, Render, Neon, Upstash and S3-compatible storage, all on free plans |
 
 ```
 apps/
-├── backend/                # FastAPI 0.115 + SQLAlchemy 2.0 async
-│   ├── app/api/            # 12 routers — auth, datasets, queries, dashboards, reports, …
-│   ├── app/services/       # business logic (no FastAPI imports)
-│   │   ├── ai/             # multi-provider router + prompts + sql_safety + cache
-│   │   ├── connectors/     # postgres, mysql, rest_api (snowflake, bigquery TODO)
-│   │   └── pdf_service.py  # WeasyPrint + Jinja2
-│   ├── app/workers/        # in-process BackgroundTasks (eda, insights, report)
-│   ├── app/models/         # SQLAlchemy ORM (12 tables incl. reports)
-│   ├── app/templates/      # report.html (Jinja2 single-column A4)
-│   └── tests/              # pytest — auth API, sqlparse fuzz, cleaning service
-│
-├── frontend/               # Next.js 15 + React 19 + Tailwind + shadcn/ui
-│   ├── app/(auth)/         # login + register (Google OAuth wired)
-│   ├── app/(app)/          # protected — datasets, dashboards, reports, settings
-│   ├── app/d/[slug]/       # public dashboard view
-│   ├── components/
-│   │   ├── charts/         # ChartRenderer + 8 chart types (SVG heatmap/box)
-│   │   ├── chat/           # ChatPanel + AssistantMessage + ConfidenceBadge
-│   │   ├── upload/         # Dropzone + ConnectorSelector + DB/API modals
-│   │   ├── dashboard/      # dnd-kit canvas + 4 widget types
-│   │   ├── insights/       # InsightsDrawer + InsightCard
-│   │   └── landing/        # 14 editorial sections composing /
-│   ├── hooks/              # use-current-user, use-datasets, use-queries, …
-│   ├── store/              # zustand — UI + dashboard edit state
-│   └── lib/api.ts          # typed API client (single fetch surface)
-│
-├── docker/                 # compose + Dockerfiles
-├── packages/shared-types/  # (placeholder)
-├── .github/workflows/      # insights-cron, keepalive, test, deploy
-└── datasets/               # sample CSVs for testing
+  backend/             the API: app/ (code), tests/, scripts/ (run locally, measure accuracy)
+  frontend/            the site: app/ (pages), components/, hooks/, lib/, tests/ (a first visit in a browser)
+docs/                  architecture, deployment, design rules, review, roadmap
+.claude/skills/        how to make the common changes here, for people and for Claude Code
+.github/workflows/     tests on every change, and the schedules
+docker-compose.yml     the whole stack on one machine
+render.yaml            settings of the API server
 ```
 
----
+How the parts work together, and why they were chosen, is in the [architecture](./docs/ARCHITECTURE.md).
 
-## Aesthetic
+## Documents
 
-The frontend uses an **editorial** design system — Fraunces serif + Hanken
-Grotesk sans + IBM Plex Mono on cream paper (`#FAF7F2`) and ink (`#0A0A0A`),
-with a single vermillion (`#D2391E`) accent. Sharp corners, 1-px rules, paper
-grain texture, drop caps, masthead nav. Inspired by Wallpaper magazine and the
-Bloomberg Terminal — designed to NOT look AI-generated.
-
-Defined in:
-- `apps/frontend/app/globals.css` — palette, utility classes (`.eyebrow`, `.dropcap`, `.rule`, `.link`, `.grain`)
-- `apps/frontend/tailwind.config.ts` — fonts, colours, animations
-- `apps/frontend/app/layout.tsx` — font loading (Fraunces with `opsz`/`SOFT`/`WONK` axes)
-
----
-
-## Deployment
-
-This repo defaults to **Profile B (bootstrap, $0/mo, no-CC)**:
-Vercel Hobby + Render Free + Neon + Upstash + Cloudflare R2 + Gemini AI Studio.
-
-Switch to **Profile A (production)** by flipping env vars in `.env` —
-see §2.6 of `MASTER_IMPLEMENTATION_DIRECTIVE.md` or [DEPLOY.md](./DEPLOY.md) §6.
-
----
-
-## Status
-
-| Phase | Status |
+| | |
 |---|---|
-| 0 — Scaffold | ✅ |
-| 1 — Auth (email + Google OAuth) | ✅ |
-| 2 — Ingestion + cleaning + EDA + metrics | ✅ |
-| 3 — AI engine (Gemini Flash on Profile B) | ✅ |
-| 4 — Dashboard builder | ✅ |
-| 5 — PDF reports | ✅ |
-| 5B — Insights agent + MCP server | ✅ |
-| 6 — Billing | ⛔ Skipped on Profile B (per design) |
-| 7 — Tests (auth, sqlparse fuzz, cleaning) | ✅ Coverage TBD |
-| 8 — Deploy | 📘 [Guide ready](./DEPLOY.md)    |
+| [Architecture](./docs/ARCHITECTURE.md) | The parts, what happens to a file and to a question, the tables, security, the decisions |
+| [Deployment](./docs/DEPLOYMENT.md) | Putting it online on free plans, step by step |
+| [Design rules](./docs/DESIGN.md) | Type, colour, words and motion |
+| [Review](./docs/REVIEW.md) | A critical look at every page, and what is still weak |
+| [Roadmap](./docs/ROADMAP.md) | What was decided, what is done, what comes next |
+| [Contributing](./CONTRIBUTING.md), [Security](./SECURITY.md) | How to change it, and how to report a hole |
+
+---
+
+## Who made it
+
+Designed and built by Deep Rajak. MIT licence.

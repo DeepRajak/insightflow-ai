@@ -36,6 +36,10 @@ class Dataset(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The cleaned rows, saved at each load. Questions are answered from this copy.
+    clean_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Why the last load from the source failed. Empty when it worked.
+    source_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     connection: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
     schema_info: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
     row_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -45,8 +49,17 @@ class Dataset(Base):
     ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     kpis: Mapped[list[dict[str, Any]] | None] = mapped_column(JsonType, nullable=True)
     cleaning_report: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    # Business rules in the team's own words, given to the AI with every question.
+    context_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # {column: {kind, source, hidden}}. Hidden columns never reach a language model.
+    sensitive_columns: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    # Current value, change and history of the main measures, refreshed with the data.
+    pulse: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
     refresh_cadence: Mapped[str | None] = mapped_column(String(20), nullable=True)
     last_refreshed: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_scanned_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(

@@ -1,4 +1,4 @@
-name: CI — tests + lint
+name: CI
 
 on:
   pull_request:
@@ -14,22 +14,20 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - name: System deps for WeasyPrint + python-magic
+      - name: System deps for WeasyPrint
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmagic1 libpango-1.0-0 libpangoft2-1.0-0 \
+          sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 \
             libpangocairo-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 libffi-dev shared-mime-info
       - name: Install deps
         working-directory: apps/backend
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-dev.txt
       - name: Ruff lint
         working-directory: apps/backend
-        run: ruff check app
+        run: ruff check app tests scripts
       - name: Pytest
         working-directory: apps/backend
-        env:
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/test
-        run: pytest -v || true   # tests are stubbed at MVP; loosen for now
+        run: pytest -q -n auto   # in-memory SQLite, no services needed
 
   frontend:
     runs-on: ubuntu-latest
@@ -41,8 +39,47 @@ jobs:
           cache: npm
           cache-dependency-path: apps/frontend/package-lock.json
       - working-directory: apps/frontend
-        run: npm install
+        run: npm ci
       - working-directory: apps/frontend
         run: npm run typecheck
       - working-directory: apps/frontend
         run: npm run lint
+
+  # The site and the API together, opened in a browser. No keys: answers are worded by rule.
+  first-visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+      - run: pip install -r requirements.txt
+        working-directory: apps/backend
+      - run: npm ci
+        working-directory: apps/frontend
+      - run: npm run build:local
+        working-directory: apps/frontend
+      - name: Start the API and the site
+        run: |
+          (cd apps/backend && python scripts/run_local.py > api.log 2>&1 &)
+          (cd apps/frontend && npm run start:local > site.log 2>&1 &)
+          for address in http://localhost:8000/health/live http://localhost:3000/login; do
+            curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$address"
+          done
+      - run: npm run test:browser
+        working-directory: apps/frontend
+      - name: Show the logs
+        if: failure()
+        run: tail -n 60 apps/backend/api.log apps/frontend/site.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: failures
+          path: apps/frontend/tests/failures

@@ -1,123 +1,151 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useState } from "react"
-import { motion } from "framer-motion"
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef } from "react"
 import { Menu, X } from "lucide-react"
+import { useScrollProgress } from "@/components/motion"
+import { REPO_URL } from "@/lib/site"
 import { cn } from "@/lib/utils"
+import { ActionLink } from "./action-link"
+import { Author, Byline } from "./byline"
 
 const NAV = [
-  { href: "#analysis", label: "Analysis" },
-  { href: "#method", label: "Method" },
-  { href: "#voices", label: "Voices" },
-  { href: "#subscriptions", label: "Subscriptions" },
-  { href: "#faq", label: "Index" },
+  { href: "#notice", label: "How it works" },
+  { href: "#documents", label: "Check a report" },
+  { href: "/accuracy", label: "Accuracy" },
+  { href: "/example", label: "Example" },
+  { href: "#faq", label: "Questions" },
+  ...(REPO_URL ? [{ href: REPO_URL, label: "Code" }] : []),
 ]
+
+const FOCUS =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+
+/** Anchors for places on this page and for other sites, so the smooth scroller sees them. */
+function NavLink(props: ComponentPropsWithoutRef<"a"> & { href: string }) {
+  return props.href.startsWith("/") ? <Link {...props} /> : <a {...props} />
+}
 
 export function Navbar() {
   const [scrolled, setScrolled] = useState(false)
   const [open, setOpen] = useState(false)
+  const [here, setHere] = useState<string | null>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const page = useRef<HTMLElement>(null)
+  const line = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    page.current = document.documentElement
+  }, [])
+  useScrollProgress(page, (p) => {
+    if (line.current) line.current.style.transform = `scaleX(${p.toFixed(4)})`
+  }, { start: [0, 0], end: [1, 1], smooth: false })
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16)
     onScroll()
     window.addEventListener("scroll", onScroll, { passive: true })
-    return () => window.removeEventListener("scroll", onScroll)
+    // Marks the menu entry of whichever section crosses the middle of the screen.
+    const crossing = new Set<HTMLElement>()
+    const middle = new IntersectionObserver((entries) => {
+      for (const e of entries) crossing[e.isIntersecting ? "add" : "delete"](e.target as HTMLElement)
+      setHere([...crossing].at(-1)?.dataset.nav ?? null)
+    }, { rootMargin: "-50% 0px" })
+    document.querySelectorAll("main > section").forEach((s) => middle.observe(s))
+    return () => {
+      window.removeEventListener("scroll", onScroll)
+      middle.disconnect()
+    }
   }, [])
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      setOpen(false)
+      toggle.current?.focus()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [open])
+
   return (
-    <motion.header
-      initial={{ y: -20, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      transition={{ duration: 0.4, ease: "easeOut" }}
+    <header
       className={cn(
-        "fixed inset-x-0 top-0 z-50 transition-all",
-        scrolled
-          ? "border-b border-ink/15 bg-background/85 backdrop-blur-md"
-          : "bg-transparent",
+        "fixed inset-x-0 top-0 z-50 border-b transition-colors duration-200 print:hidden",
+        scrolled || open ? "border-ink/20 bg-background" : "border-transparent",
       )}
     >
-      <div className="container flex h-16 items-center justify-between gap-8">
-        <Link href="/" className="group flex items-baseline gap-2">
-          <span className="font-serif text-2xl font-medium tracking-tightest text-foreground">
-            Insight<span className="italic text-vermillion">Flow</span>
-          </span>
-          <span className="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground sm:inline">
-            · Vol. I
-          </span>
-        </Link>
+      <div className="container flex h-16 items-center justify-between gap-6">
+        <div className="flex items-baseline gap-3">
+          <Link href="/" className={cn("heading-display inline-flex min-h-10 items-center text-2xl", FOCUS)}>
+            InsightFlow
+          </Link>
+          <Author className="hidden xl:inline" />
+        </div>
 
-        <nav className="hidden items-center gap-7 md:flex">
+        <nav aria-label="Main" className="hidden items-center gap-7 lg:flex">
           {NAV.map((l) => (
-            <Link
+            <NavLink
               key={l.href}
               href={l.href}
-              className="font-mono text-[11px] uppercase tracking-[0.18em] text-foreground/70 transition-colors hover:text-vermillion"
+              aria-current={here === l.href ? "true" : undefined}
+              className={cn(
+                "py-2.5 text-[0.9375rem] underline decoration-2 underline-offset-8 transition-colors hover:text-ink-mute",
+                here === l.href ? "decoration-ink" : "decoration-transparent",
+                FOCUS,
+              )}
             >
               {l.label}
-            </Link>
+            </NavLink>
           ))}
         </nav>
 
-        <div className="hidden items-center gap-3 md:flex">
-          <Link
-            href="/login"
-            className="font-mono text-[11px] uppercase tracking-[0.18em] text-foreground/70 hover:text-foreground"
-          >
-            Log in
+        <div className="hidden items-center gap-6 lg:flex">
+          <Link href="/login" className={cn("py-2.5 text-[0.9375rem] hover:text-ink-mute", FOCUS)}>
+            Sign in
           </Link>
-          <Link
-            href="/register"
-            className="group inline-flex items-center gap-1.5 border border-foreground bg-foreground px-4 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-background transition-colors hover:bg-vermillion hover:border-vermillion"
-          >
-            Subscribe
-            <span className="transition-transform group-hover:translate-x-0.5">→</span>
-          </Link>
+          <ActionLink href="/register" className="min-h-10 px-4 py-1.5 text-[0.9375rem]">
+            Create account
+          </ActionLink>
         </div>
 
         <button
-          className="rounded-sm p-2 text-foreground md:hidden"
-          onClick={() => setOpen(!open)}
-          aria-label="Toggle menu"
+          ref={toggle}
+          type="button"
+          className={cn("-mr-3 grid h-12 w-12 place-items-center lg:hidden", FOCUS)}
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-controls="mobile-menu"
+          aria-label={open ? "Close menu" : "Open menu"}
         >
-          {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
         </button>
       </div>
 
-      {open && (
-        <motion.div
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: "auto", opacity: 1 }}
-          className="border-t border-ink/15 bg-background md:hidden"
-        >
-          <div className="container space-y-1 py-4">
-            {NAV.map((l) => (
-              <Link
-                key={l.href}
-                href={l.href}
-                onClick={() => setOpen(false)}
-                className="block py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-foreground/70 hover:text-vermillion"
-              >
-                {l.label}
-              </Link>
-            ))}
-            <div className="flex flex-col gap-2 pt-4">
-              <Link
-                href="/login"
-                className="border border-foreground/30 px-4 py-2 text-center font-mono text-[11px] uppercase tracking-[0.18em]"
-              >
-                Log in
-              </Link>
-              <Link
-                href="/register"
-                className="border border-foreground bg-foreground px-4 py-2 text-center font-mono text-[11px] uppercase tracking-[0.18em] text-background"
-              >
-                Subscribe →
-              </Link>
-            </div>
+      <div ref={line} aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 origin-left scale-x-0 bg-ink" />
+
+      <div id="mobile-menu" hidden={!open} className="h-[calc(100dvh-4rem)] overflow-y-auto border-t border-ink/20 bg-background lg:hidden" data-lenis-prevent>
+        <nav aria-label="Main, mobile" className="container flex flex-col py-4">
+          {NAV.map((l) => (
+            <NavLink
+              key={l.href}
+              href={l.href}
+              onClick={() => setOpen(false)}
+              className={cn("heading-display border-b border-ink/20 py-3.5 text-2xl", FOCUS)}
+            >
+              {l.label}
+            </NavLink>
+          ))}
+          <div className="mt-6 grid grid-cols-2 gap-3">
+            <Link href="/login" className={cn("grid min-h-12 place-items-center border border-ink text-base font-medium", FOCUS)}>
+              Sign in
+            </Link>
+            <ActionLink href="/register" className="whitespace-nowrap px-3">Create account</ActionLink>
           </div>
-        </motion.div>
-      )}
-    </motion.header>
+          <Byline className="mt-6 text-ink-mute [&_a]:text-ink [&_a]:decoration-ink/40 [&_a:focus-visible]:outline-ink" />
+        </nav>
+      </div>
+    </header>
   )
 }

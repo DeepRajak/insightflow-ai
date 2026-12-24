@@ -1,21 +1,15 @@
-"""Query + AIQueryCache models."""
+"""Query model: every question asked, its SQL, its result and its receipt."""
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
 from typing import Any
 
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, JsonType
-
-# Profile B uses Google text-embedding-004 (768d).
-# Profile A uses OpenAI text-embedding-3-small (1536d).
-# See MASTER_IMPLEMENTATION_DIRECTIVE §2.6.
-EMBEDDING_DIM = 768
 
 
 class Query(Base):
@@ -43,29 +37,13 @@ class Query(Base):
     tokens_in: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tokens_out: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+    # The receipt: which checks ran, which figures were traced, what was assumed.
+    evidence: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    # Set when a person confirms the answer. Its SQL then guides later questions.
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-
-
-class AIQueryCache(Base):
-    __tablename__ = "ai_query_cache"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE")
-    )
-    dataset_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("datasets.id", ondelete="CASCADE")
-    )
-    question: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM), nullable=False)
-    query_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("queries.id", ondelete="CASCADE")
-    )
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -1,5 +1,9 @@
-name: Keepalive — ping /health every 14min (Profile B)
+name: Keep the server awake
 
+# Stops the free server from sleeping. /health/live touches no database, so Neon can still
+# sleep between visits. GitHub turns schedules off after 60 days without a commit, and a
+# private repository pays for every run: an uptime service that calls the same address
+# every 10 minutes does this better.
 on:
   schedule:
     - cron: '*/14 * * * *'
@@ -8,6 +12,6 @@ on:
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
-      - run: |
-          curl --fail-with-body --max-time 90 "${{ secrets.API_URL }}/health" || true
+      - run: curl --fail-with-body --max-time 90 --retry 1 "${{ secrets.API_URL }}/health/live"

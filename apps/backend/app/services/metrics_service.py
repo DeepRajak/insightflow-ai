@@ -1,8 +1,8 @@
 """Semantic / metric layer — autogeneration (LLM + heuristic fallback) + YAML serialization."""
 from __future__ import annotations
 
-import json
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -10,142 +10,141 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.dataset import Metric
+from app.models.dataset import Dataset, Metric
+from app.services.profile import build_profile, humanise, quote
 
 logger = logging.getLogger(__name__)
 
-
-def heuristic_metrics(schema_info: dict[str, Any], kpis: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Schema-only fallback when no LLM call is desired or LLM call fails."""
-    proposed: list[dict[str, Any]] = []
-    for col in schema_info.get("columns", []):
-        name = col["name"]
-        kind_type = col["type"]
-        if kind_type == "numeric":
-            proposed.append({
-                "kind": "measure", "name": f"total_{name}",
-                "expression": f"SUM({name})",
-                "data_type": "numeric", "format": "count",
-                "description": f"Total of {name}",
-            })
-            proposed.append({
-                "kind": "measure", "name": f"avg_{name}",
-                "expression": f"AVG({name})",
-                "data_type": "numeric", "format": "count",
-                "description": f"Average of {name}",
-            })
-        elif kind_type == "datetime":
-            proposed.append({
-                "kind": "dimension", "name": name,
-                "expression": name,
-                "data_type": "time", "grain": "day",
-                "description": f"Time dimension on {name}",
-            })
-        else:
-            proposed.append({
-                "kind": "dimension", "name": name,
-                "expression": name,
-                "data_type": "categorical",
-                "description": f"Categorical dimension on {name}",
-            })
-    return proposed
+_AGGREGATE = re.compile(r"\b(sum|avg|count|min|max|median|mode|quantile\w*|stddev\w*|var\w*|approx_\w+)\s*\(", re.IGNORECASE)
 
 
-async def _llm_metrics(schema_info: dict[str, Any], kpis: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-    """Ask Gemini for a semantic-layer proposal. Returns None on any failure (caller falls back)."""
+_METRICS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "metrics": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "kind": {"type": "string", "enum": ["dimension", "measure"]},
+                    "name": {"type": "string"},
+                    "expression": {"type": "string"},
+                    "data_type": {"type": "string", "enum": ["categorical", "time", "numeric"]},
+                    "format": {"type": "string", "enum": ["currency", "percent", "count", "none"]},
+                    "description": {"type": "string"},
+                },
+                "required": ["kind", "name", "expression", "data_type", "format", "description"],
+            },
+        }
+    },
+    "required": ["metrics"],
+}
+
+_METRICS_SYSTEM = """You define the measures and dimensions of one table, named data, in DuckDB SQL.
+
+- Dimension: one per category or date column. expression is the column name in double quotes.
+- Measure: an aggregate a business owner would ask for by name. Prefer these forms, which can
+  be broken down by segment: SUM("a"), AVG("a"), COUNT(*), COUNT(DISTINCT "id"), SUM("a") / SUM("b").
+- Never sum prices, rates, percentages, scores or identifiers.
+- name: snake_case, the word people use, such as revenue or average_order_value.
+- description: one plain sentence saying exactly what is counted.
+- At most 20 in total. Leave out anything you are unsure about."""
+
+
+def heuristic_metrics(dataset: Dataset) -> list[dict[str, Any]]:
+    """Measures and dimensions worked out from the columns alone."""
+    profile = build_profile(dataset)
+    out: list[dict[str, Any]] = []
+    for m in profile.measures:
+        average = bool(m.denominator)
+        out.append({
+            "kind": "measure", "name": f"average_{m.key}" if average else m.key,
+            "expression": f"AVG({quote(m.column)})" if average and m.column else m.expression,
+            "data_type": "numeric", "format": "currency" if m.format == "currency" else "count",
+            "description": m.label if m.key == "row_count" or average else f"Total {m.label.lower()}",
+        })
+    out += [
+        {"kind": "dimension", "name": c, "expression": quote(c), "data_type": "time",
+         "grain": "day", "description": f"Date: {humanise(c).lower()}"}
+        for c in profile.time_columns
+    ]
+    out += [
+        {"kind": "dimension", "name": c, "expression": quote(c), "data_type": "categorical",
+         "description": humanise(c)}
+        for c in profile.dimensions
+    ]
+    return out
+
+
+async def _llm_metrics(dataset: Dataset) -> list[dict[str, Any]] | None:
+    """Ask the model for definitions. None means "use the heuristic"."""
+    from app.services import privacy
+    from app.services.ai import prompts
     from app.services.ai.base import LLMRequest
     from app.services.ai.router import complete_with_failover
 
-    system = """You design semantic layers (dimensions + measures) for analytics datasets.
-Given a schema + sample KPIs, return a JSON ARRAY of metric proposals. Output JSON only,
-no markdown.
-
-Each metric is one of:
-  {"kind": "dimension", "name": "...", "expression": "<column>", "data_type": "categorical|time", "grain": "day", "description": "..."}
-  {"kind": "measure",   "name": "...", "expression": "SUM(col) / AVG(col) / COUNT(DISTINCT col)", "data_type": "numeric", "format": "currency|percent|count", "description": "..."}
-
-Rules:
-- Use snake_case names (e.g. 'total_revenue', 'unique_customers')
-- One dimension per categorical or datetime column
-- For each numeric column, emit at most 2 measures (sum AND avg for revenue/quantity; just sum for IDs/counts)
-- If a column name looks like 'id' / '*_id' → skip measures, dimension only
-- Prefer descriptive names that match how a business user would ask ('revenue' not 'total_amount')
-- Max 30 metrics total"""
-
-    user = f"COLUMNS: {json.dumps(schema_info.get('columns', []))[:4000]}\n\nKPIS: {json.dumps(kpis)[:1000]}"
-
-    req = LLMRequest(
-        system_prompt=system,
-        user_prompt=user,
-        response_schema={"type": "array"},
-        max_tokens=2000,
-        temperature=0.2,
+    context = prompts.dataset_context(
+        schema_info=dataset.schema_info or {}, eda_report=dataset.eda_report,
+        metrics_yaml="(none yet)", notes=dataset.context_notes, hidden=privacy.hidden_columns(dataset),
     )
     try:
-        resp = await complete_with_failover(req, kind="metric_autogen")
+        resp = await complete_with_failover(
+            LLMRequest(
+                system_prompt=_METRICS_SYSTEM, user_prompt=context,
+                response_schema=_METRICS_SCHEMA, max_tokens=3000, effort="low",
+            ),
+            kind="metric_autogen",
+        )
     except Exception as exc:
-        logger.warning("LLM metric autogen failed: %s — falling back to heuristic", exc)
+        logger.warning("Measure drafting unavailable, using column names: %s", exc)
         return None
+    return (resp.parsed or {}).get("metrics") or None
 
-    # Gemini may return parsed (array) or text; handle both
-    text = resp.text.strip()
-    if text.startswith("```"):
-        text = text.split("```")[1].lstrip("json").strip()
+
+async def check_expression(dataset: Dataset, kind: str, expression: str) -> str | None:
+    """Run the expression once. Returns an error message, or None when it works."""
+    from app.services import query_service
+
+    sql = f"SELECT {expression} AS value FROM data LIMIT 1"
     try:
-        arr = json.loads(text)
-        if isinstance(arr, list):
-            return arr
-    except (json.JSONDecodeError, ValueError):
-        pass
-    if resp.parsed and isinstance(resp.parsed, list):
-        return resp.parsed
-    logger.warning("LLM metric autogen returned non-JSON: %s", text[:200])
+        await query_service.run_untrusted_sql(dataset, sql)
+    except query_service.QueryError as exc:
+        return str(exc).splitlines()[0]
+    if kind == "measure" and not _AGGREGATE.search(expression):
+        return "A measure has to add something up, for example SUM(\"revenue\") or COUNT(*)."
     return None
 
 
-async def autogenerate_metrics(
-    db: AsyncSession,
-    *,
-    dataset_id: uuid.UUID,
-    schema_info: dict[str, Any],
-    kpis: list[dict[str, Any]],
-) -> list[Metric]:
-    """Idempotent. Tries LLM proposal first; falls back to heuristic on any failure."""
-    res = await db.execute(select(Metric).where(Metric.dataset_id == dataset_id))
-    existing = list(res.scalars())
+async def autogenerate_metrics(db: AsyncSession, *, dataset: Dataset) -> list[Metric]:
+    """Draft a semantic layer, keeping only definitions that run. Leaves existing ones alone."""
+    existing = await list_metrics(db, dataset.id)
     if existing:
         return existing
 
-    proposed = await _llm_metrics(schema_info, kpis)
-    if not proposed:
-        proposed = heuristic_metrics(schema_info, kpis)
-
+    proposed = await _llm_metrics(dataset) or heuristic_metrics(dataset)
     created: list[Metric] = []
-    seen_names: set[str] = set()
+    seen: set[str] = set()
     for p in proposed[:30]:
-        name = (p.get("name") or "").strip()
-        if not name or name in seen_names:
-            continue
+        name, expression = (p.get("name") or "").strip()[:100], (p.get("expression") or "").strip()
         kind = p.get("kind")
-        expression = (p.get("expression") or "").strip()
-        if kind not in ("dimension", "measure") or not expression:
+        if not name or name in seen or kind not in ("dimension", "measure") or not expression:
             continue
-        seen_names.add(name)
+        problem = await check_expression(dataset, kind, expression)
+        if problem:
+            logger.info("Dropped drafted %s %s: %s", kind, name, problem)
+            continue
+        seen.add(name)
+        fmt = p.get("format")
         m = Metric(
-            dataset_id=dataset_id,
-            kind=kind,
-            name=name,
-            expression=expression,
-            data_type=p.get("data_type"),
-            grain=p.get("grain"),
-            format=p.get("format"),
-            description=p.get("description"),
+            dataset_id=dataset.id, kind=kind, name=name, expression=expression,
+            data_type=p.get("data_type"), grain=p.get("grain"),
+            format=None if fmt == "none" else fmt, description=p.get("description"),
         )
         db.add(m)
         created.append(m)
     await db.commit()
-    for m in created:
-        await db.refresh(m)
     return created
 
 
@@ -211,14 +210,3 @@ def metrics_to_yaml(metrics: list[Metric]) -> str:
         ],
     }
     return yaml.safe_dump(payload, sort_keys=False, default_flow_style=False)
-
-
-def metrics_to_json(metrics: list[Metric]) -> str:
-    """JSON variant for prompt — slightly smaller token count than YAML for many fields."""
-    return json.dumps([
-        {
-            "kind": m.kind, "name": m.name, "expression": m.expression,
-            "data_type": m.data_type, "format": m.format,
-            "description": m.description,
-        } for m in metrics
-    ])

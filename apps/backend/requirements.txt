@@ -1,11 +1,10 @@
-# InsightFlow AI — Backend deps (Profile B / no-CC)
-# Python 3.12+
+# What the server needs. Python 3.12 or newer.
 
 # Web framework
-fastapi==0.115.5
+fastapi==0.168.4
 uvicorn[standard]==0.32.1
 gunicorn==23.0.0
-python-multipart==0.0.20
+python-multipart==0.0.37
 slowapi==0.1.9
 
 # Validation / settings
@@ -18,68 +17,49 @@ sqlalchemy[asyncio]==2.0.36
 alembic==1.14.0
 asyncpg==0.30.0
 psycopg[binary]==3.2.3
-pgvector==0.3.6
+pgvector==0.3.6            # migrations only
+mysql-connector-python==9.1.0
 
 # Cache
 redis==5.2.1
 
 # Analytical engines
-duckdb==1.1.3
+duckdb==1.4.5
 polars==1.17.1
-pandas==2.2.3
-numpy==2.2.0
-pyarrow==18.1.0          # required by polars.to_pandas() in EDA pipeline
+numpy==2.2.0             # pgvector needs it
+pyarrow==23.0.1          # hands rows from Polars to DuckDB, and reads Excel files
 
 # File parsing
-openpyxl==3.1.5
-python-magic==0.4.27
+fastexcel==0.12.0        # required by polars.read_excel
+pypdf>=7.2,<8                # text of a PDF someone wants checked
 
 # Object storage (MinIO / S3 / R2 — same boto3 client)
 boto3==1.35.92
 
 # AI providers
-google-generativeai==0.8.3
-anthropic==0.42.0           # Claude Sonnet (Profile A) — lazy-imported; safe to install in Profile B
+# Gemini is called over REST with httpx (the google-generativeai SDK is end-of-life)
+anthropic==0.42.0           # optional: loaded only when ANTHROPIC_API_KEY is set
 
-# Google OAuth (ID-token verification)
+# Google sign-in (checks the ID token)
 google-auth==2.36.0
 
 # SQL safety
-sqlparse==0.5.3
+sqlparse==0.6.1
 
-# MCP server
-mcp==1.1.2
-
-# PDF (deferred but installed for later phases)
-weasyprint==63.1
-jinja2==3.1.5
+# PDF of an investigation
+weasyprint==70.0
+jinja2==3.1.6
 
 # Auth + crypto
-cryptography==44.0.0
-passlib[bcrypt]==1.7.4
+cryptography==51.0.1
 bcrypt==4.2.1
-PyJWT==2.10.1
+PyJWT==2.15.1
 
-# YAML (metric layer serialization)
+# YAML (how the definitions are written for a model)
 PyYAML==6.0.2
-
-# Billing (Profile A) — lazy-imported; safe to install in Profile B
-stripe==11.4.0
-
-# Email
-resend==2.5.1
 
 # Observability
 sentry-sdk[fastapi]==2.19.2
-posthog==3.7.4
 
-# HTTP client
+# HTTP client (also calls Gemini and Resend)
 httpx==0.28.1
-
-# Dev / test
-pytest==8.3.4
-pytest-asyncio==0.25.0
-pytest-cov==6.0.0
-moto[s3]==5.0.24
-ruff==0.8.4
-aiosqlite==0.20.0          # in-memory test DB

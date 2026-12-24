@@ -1,200 +1,164 @@
 'use client'
 
-import { useState } from 'react'
-import { CheckCircle2, Loader2, X } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
-import { Dialog, DialogContent } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { api, ApiError } from '@/lib/api'
+import { FIELD, PANEL } from '@/components/shared/field'
+import {
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
+} from '@/components/ui/dialog'
+import { problemText } from '@/hooks/use-datasets'
+import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { Field, NO_FILL, Outcome, SECRET } from './connect-form'
 
-interface Props {
-  open: boolean
-  onClose: () => void
-  onCreated?: (datasetId: string) => void
+/** The headers to send, or null when the text is not an object of texts. */
+function readHeaders(text: string): Record<string, string> | null {
+  if (!text.trim()) return {}
+  try {
+    const made: unknown = JSON.parse(text)
+    const fine = typeof made === 'object' && made !== null && !Array.isArray(made)
+      && Object.values(made).every((v) => typeof v === 'string')
+    return fine ? (made as Record<string, string>) : null
+  } catch {
+    return null
+  }
 }
 
-export function ApiConnectModal({ open, onClose, onCreated }: Props) {
-  const [form, setForm] = useState({
-    name: '',
-    url: '',
-    method: 'GET',
-    auth_token: '',
-    headers: '',
-  })
-  const [tested, setTested] = useState<{ ok: boolean; message: string } | null>(null)
+/** Test the address first, then load it. `children` is the button that opens it. */
+export function ApiConnectModal({ onCreated, children }: { onCreated: (datasetId: string) => void; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const [source, setSource] = useState({ url: '', method: 'GET', auth_token: '', headers: '', records_path: '' })
+  const [name, setName] = useState('')
+  /** What the test found. Null until this address has been tested. */
+  const [works, setWorks] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [badHeaders, setBadHeaders] = useState(false)
+  /** The settings most addresses do not need. */
+  const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(false)
+  const latest = useRef(source)
+  const step = useRef<HTMLDivElement>(null)
 
-  function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
-    setForm((f) => ({ ...f, [key]: value }))
-    setTested(null)
+  useEffect(() => {
+    if (works) step.current?.querySelector('input')?.focus()
+  }, [works])
+
+  const change = (key: keyof typeof source) => (e: { target: { value: string } }) => {
+    latest.current = { ...latest.current, [key]: e.target.value }
+    setSource(latest.current)
+    setWorks(null)
+    setProblem(null)
+    if (key === 'headers') setBadHeaders(false)
   }
 
-  function parsedHeaders(): Record<string, string> | undefined {
-    if (!form.headers.trim()) return undefined
-    try {
-      const parsed = JSON.parse(form.headers)
-      return typeof parsed === 'object' && parsed ? (parsed as Record<string, string>) : undefined
-    } catch {
-      return undefined
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    const headers = readHeaders(source.headers)
+    setBadHeaders(!headers)
+    if (!headers) {
+      setMore(true)
+      return
     }
-  }
-
-  async function test() {
     setBusy(true)
-    try {
-      const res = await api.datasets.testApi({
-        name: form.name || form.url,
-        url: form.url,
-        method: form.method,
-        headers: parsedHeaders(),
-        auth_token: form.auth_token || undefined,
-      })
-      setTested(res)
-      if (res.ok) toast.success(res.message)
-      else toast.error(res.message)
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Endpoint test failed')
-    } finally {
-      setBusy(false)
+    setProblem(null)
+    const body = {
+      name: (name.trim() || source.url).slice(0, 255), url: source.url, method: source.method,
+      headers: Object.keys(headers).length ? headers : undefined,
+      auth_token: source.auth_token || undefined,
+      records_path: source.records_path.trim() || undefined,
     }
-  }
-
-  async function connect() {
-    setBusy(true)
     try {
-      const res = await api.datasets.connectApi({
-        name: form.name || form.url,
-        url: form.url,
-        method: form.method,
-        headers: parsedHeaders(),
-        auth_token: form.auth_token || undefined,
-      })
-      toast.success('Connected — analysis started')
-      onCreated?.(res.dataset_id)
+      if (works) {
+        const made = await api.datasets.connectApi(body)
+        toast.success('Connected. Reading the data now.')
+        setOpen(false)
+        onCreated(made.dataset_id)
+      } else {
+        const test = await api.datasets.testApi(body)
+        // Edited while it was being tested: this answer is about something else.
+        if (latest.current !== source) return
+        if (test.ok) setWorks(test.message.replace(/^Connection OK\.\s*/, '') || 'There are records in it.')
+        else setProblem(test.message)
+      }
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Connection failed')
+      setProblem(problemText(err, 'The server could not do that. Try again.'))
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-lg gap-0 border-foreground bg-paper-card p-0 shadow-[6px_6px_0_#0a0a0a]">
-        <header className="flex items-start justify-between border-b border-foreground/20 px-6 py-5">
-          <div>
-            <span className="eyebrow">New connection · REST API</span>
-            <h2
-              className="mt-1 font-serif text-2xl font-light italic leading-tight tracking-tightest"
-              style={{ fontVariationSettings: '"opsz" 144' }}
-            >
-              Connect an <span className="text-vermillion">API</span> source
-            </h2>
-          </div>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground" aria-label="Close">
-            <X className="h-4 w-4" />
-          </button>
-        </header>
-
-        <div className="space-y-5 px-6 py-6">
-          <Field label="Connection name">
-            <Input
-              placeholder="Hubspot deals"
-              value={form.name}
-              onChange={(e) => update('name', e.target.value)}
-              className={fieldClass}
-            />
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>{children}</DialogTrigger>
+      <DialogContent className={PANEL}>
+        <DialogHeader>
+          <DialogTitle className="heading-display text-3xl">Connect a web address</DialogTitle>
+          <DialogDescription className="text-base text-ink-mute">
+            It reads JSON or CSV, and looks at the address again every day. You can change how often afterwards.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          <Field
+            label="Address"
+            hint="For a Google Sheet: in the sheet choose File, Share, Publish to web, pick Comma-separated values (.csv), and paste the link it gives. Anyone with that link can read the sheet."
+          >
+            {(ids) => <input {...ids} {...NO_FILL} type="url" required value={source.url} onChange={change('url')} placeholder="https://docs.google.com/spreadsheets/d/e/…/pub?output=csv" className={FIELD} />}
           </Field>
 
-          <div className="grid grid-cols-4 gap-3">
-            <Field label="Method">
-              <select
-                value={form.method}
-                onChange={(e) => update('method', e.target.value)}
-                className={`${fieldClass} appearance-none`}
+          <details open={more} onToggle={(e) => setMore(e.currentTarget.open)} className="border-t border-ink/20">
+            <summary className="min-h-11 w-fit cursor-pointer py-2.5 text-sm font-medium underline decoration-ink/30 underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+              It needs a token, a header or a path
+            </summary>
+            <div className="space-y-4 pb-2 pt-2">
+              <Field label="Bearer token" optional>
+                {(ids) => <input {...ids} {...SECRET} name="bearer-token" value={source.auth_token} onChange={change('auth_token')} className={FIELD} />}
+              </Field>
+              <Field
+                label="Extra headers, as JSON"
+                optional
+                error={badHeaders ? 'This is not a JSON object of texts. It should look like {"X-Tenant": "acme"}.' : null}
               >
-                <option>GET</option>
-                <option>POST</option>
-              </select>
-            </Field>
-            <div className="col-span-3">
-              <Field label="URL">
-                <Input
-                  placeholder="https://api.example.com/v1/items"
-                  value={form.url}
-                  onChange={(e) => update('url', e.target.value)}
-                  className={fieldClass}
-                />
+                {(ids) => (
+                  <textarea
+                    {...ids} {...NO_FILL} rows={2} value={source.headers} onChange={change('headers')}
+                    onBlur={() => setBadHeaders(!readHeaders(source.headers))}
+                    placeholder='{"X-Tenant": "acme"}'
+                    className={cn(FIELD, 'font-mono sm:text-xs')}
+                  />
+                )}
+              </Field>
+              <Field label="Path to the records" optional hint="Only for JSON, when the list sits deeper in the answer, for example data.items.">
+                {(ids) => <input {...ids} {...NO_FILL} value={source.records_path} onChange={change('records_path')} placeholder="data.items" className={cn(FIELD, 'font-mono sm:text-xs')} />}
+              </Field>
+              <Field label="Method">
+                {(ids) => (
+                  <select {...ids} value={source.method} onChange={change('method')} className={FIELD}>
+                    <option>GET</option>
+                    <option>POST</option>
+                  </select>
+                )}
               </Field>
             </div>
-          </div>
+          </details>
 
-          <Field label="Bearer token (optional)">
-            <Input
-              type="password"
-              placeholder="Empty if endpoint is public"
-              value={form.auth_token}
-              onChange={(e) => update('auth_token', e.target.value)}
-              className={fieldClass}
-            />
-          </Field>
-
-          <Field label="Custom headers — JSON (optional)">
-            <textarea
-              placeholder='{"X-Tenant": "acme"}'
-              value={form.headers}
-              onChange={(e) => update('headers', e.target.value)}
-              rows={3}
-              className="block w-full rounded-none border-0 border-b-2 border-foreground/30 bg-transparent px-0 py-2 font-mono text-xs text-foreground shadow-none focus-visible:border-vermillion focus-visible:outline-none focus-visible:ring-0"
-            />
-          </Field>
-
-          {tested && (
-            <div
-              className={`border-l-2 px-3 py-2 font-mono text-xs ${
-                tested.ok ? 'border-forest text-forest' : 'border-destructive text-destructive'
-              }`}
-            >
-              {tested.ok ? '✓ ' : '✗ '}
-              {tested.message}
+          {works && (
+            <div ref={step} className="border-t border-ink/20 pt-4">
+              <Field label="Name it" optional hint="Empty uses the address.">
+                {(ids) => <input {...ids} maxLength={255} value={name} onChange={(e) => setName(e.target.value)} className={FIELD} />}
+              </Field>
             </div>
           )}
-        </div>
 
-        <footer className="flex items-center justify-between border-t border-foreground/20 bg-paper px-6 py-4">
-          <button
-            type="button"
-            onClick={test}
-            disabled={busy || !form.url}
-            className="inline-flex items-center gap-2 border border-foreground bg-transparent px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] hover:bg-foreground hover:text-background disabled:opacity-40"
-          >
-            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
-            Test endpoint
-          </button>
-          <button
-            type="button"
-            onClick={connect}
-            disabled={busy || !tested?.ok}
-            className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-background hover:bg-vermillion hover:border-vermillion disabled:opacity-40"
-          >
-            {busy && <Loader2 className="h-3 w-3 animate-spin" />}
-            Connect →
-          </button>
-        </footer>
+          <Outcome
+            busy={busy}
+            problem={problem}
+            passed={works && `The address works. ${works}`}
+            label={works ? (busy ? 'Connecting…' : 'Load these records') : busy ? 'Testing…' : 'Test the address'}
+          />
+        </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-const fieldClass =
-  'h-11 rounded-none border-0 border-b-2 border-foreground/30 bg-transparent px-0 text-sm shadow-none focus-visible:border-vermillion focus-visible:ring-0'
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <span className="eyebrow">{label}</span>
-      <div className="mt-1">{children}</div>
-    </label>
   )
 }
