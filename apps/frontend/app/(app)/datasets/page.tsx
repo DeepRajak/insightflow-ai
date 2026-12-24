@@ -1,258 +1,296 @@
 'use client'
 
-import Link from 'next/link'
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import { motion } from 'framer-motion'
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Database,
-  FileSpreadsheet,
-  Globe,
-  Loader2,
-  Plus,
-  Table2,
-} from 'lucide-react'
+import { Check, Loader2, Plus, TriangleAlert, X } from 'lucide-react'
+import dynamic from 'next/dynamic'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { ConnectorSelector } from '@/components/upload'
-import { useDatasets } from '@/hooks/use-datasets'
+import { askAbout, count, fullDate, sourceOf } from '@/components/datasets/facts'
+import { Tilt } from '@/components/motion'
+import { action } from '@/components/shared/action'
+import { LoadError } from '@/components/shared/load-error'
+import { PageHead } from '@/components/shared/page-head'
+import { WakingNotice } from '@/components/shared/waking'
+import { isReading, isSlow, useAddSample, useDatasets } from '@/hooks/use-datasets'
+import { useWorkspace } from '@/hooks/use-workspace'
 import type { DatasetListItem } from '@/lib/api'
-import { cn, formatNumber, relativeTime } from '@/lib/utils'
+import { cn, relativeTime } from '@/lib/utils'
 
-const STATUS = {
-  pending: { label: 'awaiting', icon: Clock, accent: 'text-muted-foreground border-foreground/20' },
-  running: {
-    label: 'analyzing',
-    icon: Loader2,
-    accent: 'text-vermillion border-vermillion/40',
-    spin: true,
-  },
-  done: { label: 'ready', icon: CheckCircle2, accent: 'text-forest border-forest/40' },
-  failed: { label: 'failed', icon: AlertCircle, accent: 'text-destructive border-destructive/40' },
-} as const
+// The forms and their dialogs, only once someone is about to add data.
+const Hold = ({ height }: { height: string }) => (
+  <div className={cn('animate-pulse bg-ink/5 motion-reduce:animate-none', height)} aria-hidden />
+)
+const ConnectorSelector = dynamic(() => import('@/components/upload').then((m) => m.ConnectorSelector), {
+  loading: () => <Hold height="h-[36rem] lg:h-[17.5rem]" />,
+})
+const Dropzone = dynamic(() => import('@/components/upload').then((m) => m.Dropzone), {
+  loading: () => <Hold height="h-[16rem]" />,
+})
+const Sources = dynamic(() => import('@/components/upload').then((m) => m.Sources), {
+  loading: () => <Hold height="h-[14.5rem] md:h-[4.25rem]" />,
+})
 
-const ICON_BY_SOURCE: Record<string, typeof FileSpreadsheet> = {
-  csv: FileSpreadsheet,
-  xlsx: FileSpreadsheet,
-  xls: FileSpreadsheet,
-  parquet: Table2,
-  postgres: Database,
-  mysql: Database,
-  api: Globe,
-}
+const inTrouble = (d: DatasetListItem) => !isReading(d) && Boolean(d.eda_status === 'failed' || d.source_error)
 
-type Filter = 'all' | 'ready' | 'in_progress' | 'failed'
+const FILTERS: Array<{ id: string; name: string; fits: (d: DatasetListItem) => boolean }> = [
+  { id: 'all', name: 'All', fits: () => true },
+  { id: 'ready', name: 'Ready', fits: (d) => !isReading(d) && !inTrouble(d) },
+  { id: 'reading', name: 'Reading now', fits: isReading },
+  { id: 'trouble', name: 'Needs a look', fits: inTrouble },
+]
 
 export default function DatasetsPage() {
   const qc = useQueryClient()
-  const { data: datasets, isLoading } = useDatasets()
-  const [showConnect, setShowConnect] = useState(false)
-  const [filter, setFilter] = useState<Filter>('all')
+  const router = useRouter()
+  const { data: datasets, dataUpdatedAt, isError, refetch } = useDatasets()
+  const { canEdit, role } = useWorkspace()
+  /** Null until it is first opened. After that the forms stay mounted, so closing them does not lose an upload. */
+  const [adding, setAdding] = useState<boolean | null>(null)
+  const [wanted, setWanted] = useState('all')
+  const mayEdit = canEdit || role === null
+  const some = Boolean(datasets?.length)
+  // One dataset leaves the page nearly blank, and the next thing to do is to add another.
+  const single = datasets?.length === 1 && mayEdit
 
-  function refresh() {
-    qc.invalidateQueries({ queryKey: ['datasets'] })
-  }
+  // Other pages link here with ?add=1. With a single dataset the forms are on the page already.
+  useEffect(() => {
+    if (!some || !new URLSearchParams(window.location.search).has('add')) return
+    setAdding(true)
+    if (single) document.getElementById('add-data')?.scrollIntoView()
+  }, [some, single])
 
-  const filtered = (datasets ?? []).filter((d) => {
-    if (filter === 'ready') return d.eda_status === 'done'
-    if (filter === 'in_progress') return d.eda_status === 'pending' || d.eda_status === 'running'
-    if (filter === 'failed') return d.eda_status === 'failed'
-    return true
-  })
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
 
-  const counts = {
-    all: datasets?.length ?? 0,
-    ready: datasets?.filter((d) => d.eda_status === 'done').length ?? 0,
-    in_progress:
-      datasets?.filter((d) => d.eda_status === 'pending' || d.eda_status === 'running').length ?? 0,
-    failed: datasets?.filter((d) => d.eda_status === 'failed').length ?? 0,
+  // The Brief is where the first findings turn up, and it shows the load while it runs.
+  // Someone who has already gone to another page stays there.
+  function added() {
+    for (const key of ['datasets', 'brief']) qc.invalidateQueries({ queryKey: [key] })
+    if (here.current) router.push('/dashboard')
   }
 
   return (
-    <div className="space-y-10">
-      {/* Editorial masthead */}
-      <header className="border-b border-foreground/20 pb-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <span className="eyebrow">Volume I · Section I</span>
-            <h1 className="heading-display mt-2 text-5xl leading-heading sm:text-6xl">
-              The <span className="italic text-vermillion">Datasets</span>
-            </h1>
-            <p className="prose-lede mt-3 text-muted-foreground">
-              Every dataset connected to this workspace, with its profile, semantic layer and EDA
-              status. Click any title to enter its dossier.
-            </p>
-          </div>
-
+    <div className="space-y-8">
+      <PageHead
+        title="Datasets"
+        actions={some && mayEdit && !single && (
           <button
-            onClick={() => setShowConnect((v) => !v)}
-            className="group inline-flex items-center gap-2 border border-foreground bg-foreground px-5 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-background transition-colors hover:bg-vermillion hover:border-vermillion"
+            type="button" onClick={() => setAdding(!adding)} aria-expanded={Boolean(adding)} aria-controls="add-data"
+            className={action(adding ? 'secondary' : 'primary', 'min-w-[7.5rem]')}
           >
-            <Plus className="h-3 w-3" />
-            {showConnect ? 'Hide connectors' : 'Connect a source'}
+            {adding ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
+            {adding ? 'Close' : 'Add data'}
           </button>
-        </div>
-      </header>
-
-      {/* Connector tray (collapsible) */}
-      {showConnect && (
-        <motion.section
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: 'auto' }}
-          exit={{ opacity: 0, height: 0 }}
-          transition={{ duration: 0.4 }}
-          className="border border-foreground/20 bg-paper-soft p-6"
-        >
-          <ConnectorSelector
-            onCreated={() => {
-              refresh()
-              setShowConnect(false)
-            }}
-          />
-        </motion.section>
-      )}
-
-      {/* Filters strip */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-foreground/10 pb-2 font-mono text-[10px] uppercase tracking-[0.18em]">
-        {(['all', 'ready', 'in_progress', 'failed'] as const).map((f) => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className={cn(
-              'border-b-2 px-3 py-2 transition-colors',
-              filter === f
-                ? 'border-vermillion text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {f.replace('_', ' ')}{' '}
-            <span className="ml-1 tabular text-[9px]">[{counts[f]}]</span>
-          </button>
-        ))}
-      </div>
-
-      {/* List */}
-      {isLoading ? (
-        <ListSkeleton />
-      ) : !datasets?.length ? (
-        <EmptyShelf onConnect={() => setShowConnect(true)} />
-      ) : (
-        <ol className="divide-y divide-foreground/15 border-y border-foreground/15">
-          {filtered.map((d, i) => (
-            <DatasetRow key={d.id} dataset={d} index={i} />
-          ))}
-        </ol>
-      )}
-    </div>
-  )
-}
-
-function DatasetRow({ dataset, index }: { dataset: DatasetListItem; index: number }) {
-  const status = STATUS[dataset.eda_status]
-  const SIcon = status.icon
-  const SourceIcon = ICON_BY_SOURCE[dataset.source_type] || FileSpreadsheet
-
-  return (
-    <motion.li
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, delay: Math.min(index * 0.04, 0.4) }}
-    >
-      <Link
-        href={`/datasets/${dataset.id}`}
-        className="group flex flex-wrap items-center gap-6 py-5 transition-colors hover:bg-paper-soft"
+        )}
       >
-        {/* Index number */}
-        <span
-          className="hidden w-12 shrink-0 font-serif text-3xl italic text-vermillion/60 sm:block"
-        >
-          {String(index + 1).padStart(2, '0')}
-        </span>
+        The files and sources your answers come from.
+      </PageHead>
 
-        {/* Title + meta */}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <SourceIcon className="h-4 w-4 text-muted-foreground" />
-            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-              {dataset.source_type}
-            </span>
-          </div>
-          <h2 className="heading-display mt-1 truncate text-2xl leading-section group-hover:text-vermillion">
-            {dataset.name}
-          </h2>
-          <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            <span className="tabular">
-              {dataset.row_count != null ? `${formatNumber(dataset.row_count)} rows` : '— rows'}
-            </span>
-            <span className="opacity-40">×</span>
-            <span className="tabular">{dataset.col_count != null ? `${dataset.col_count} cols` : '— cols'}</span>
-            <span className="opacity-40">·</span>
-            <span>{relativeTime(dataset.created_at)}</span>
-          </div>
+      {some && mayEdit && !single && (
+        <section id="add-data" aria-label="Add data" hidden={!adding} className="border border-ink bg-paper-soft p-5 sm:p-7">
+          <h2 className="sr-only">Add data</h2>
+          {adding !== null && <ConnectorSelector onCreated={added} />}
+        </section>
+      )}
+
+      {!datasets ? (
+        isError ? <LoadError what="your datasets" onRetry={() => refetch()} /> : <ListSkeleton />
+      ) : some ? (
+        <List datasets={datasets} asOf={dataUpdatedAt} wanted={wanted} onWant={setWanted} />
+      ) : mayEdit ? (
+        <FirstData onAdded={added} />
+      ) : (
+        <div className="max-w-xl">
+          <h2 className="heading-display text-3xl">There is no data here yet</h2>
+          <p className="mt-2 text-lg leading-relaxed text-ink-mute">An editor or admin of this workspace can add some.</p>
         </div>
+      )}
 
-        {/* Status */}
-        <span
-          className={cn(
-            'inline-flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.18em]',
-            status.accent,
-          )}
-        >
-          <SIcon
-            className={cn('h-3 w-3', 'spin' in status && status.spin && 'animate-spin')}
-          />
-          {status.label}
-        </span>
-
-        <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-1 group-hover:text-vermillion" />
-      </Link>
-    </motion.li>
-  )
-}
-
-function EmptyShelf({ onConnect }: { onConnect: () => void }) {
-  return (
-    <div className="relative border border-dashed border-foreground/30 bg-paper-soft p-12 text-center">
-      <div className="grain pointer-events-none absolute inset-0 opacity-30" />
-      <div className="relative">
-        <span className="font-serif text-6xl italic text-vermillion/30">∅</span>
-        <h2
-          className="heading-section mt-4 text-3xl leading-tight"
-        >
-          No datasets yet
-        </h2>
-        <p className="mx-auto mt-2 max-w-md font-serif text-base italic text-muted-foreground">
-          Upload a CSV, or connect a database. The first analysis arrives in under a minute.
-        </p>
-        <button
-          onClick={onConnect}
-          className="mt-6 inline-flex items-center gap-2 border border-foreground bg-foreground px-5 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-background hover:bg-vermillion hover:border-vermillion"
-        >
-          <Plus className="h-3 w-3" />
-          Connect your first source
-        </button>
-      </div>
+      {single && (
+        <section id="add-data" aria-labelledby="add-more" className="scroll-mt-24 pt-8">
+          <h2 id="add-more" className="heading-display text-3xl">{datasets[0].is_sample ? 'Now try it with your own data' : 'Add more data'}</h2>
+          <p className="mb-6 mt-2 max-w-xl leading-relaxed text-ink-mute">
+            {datasets[0].is_sample
+              ? 'A file with one row per sale, order or event is enough. The first findings take about a minute.'
+              : 'Each file or table is a dataset of its own, with its own findings, goals and questions.'}
+          </p>
+          <ConnectorSelector onCreated={added} />
+        </section>
+      )}
     </div>
   )
 }
 
-function ListSkeleton() {
+function List({ datasets, asOf, wanted, onWant }: {
+  datasets: DatasetListItem[]; asOf: number; wanted: string; onWant: (filter: string) => void
+}) {
+  const worthSorting = datasets.length >= 6 || (datasets.length > 1 && datasets.some(inTrouble))
+  const filter = (worthSorting && FILTERS.find((f) => f.id === wanted)) || FILTERS[0]
+  const shown = datasets.filter(filter.fits)
   return (
-    <div className="space-y-4">
-      {Array.from({ length: 3 }).map((_, i) => (
-        <div key={i} className="flex items-center gap-6 border-b border-foreground/10 py-5">
-          <div className="h-10 w-12 animate-pulse bg-foreground/10" />
-          <div className="flex-1 space-y-2">
-            <div className="h-3 w-24 animate-pulse bg-foreground/10" />
-            <div className="h-7 w-2/3 animate-pulse bg-foreground/10" />
-            <div className="h-3 w-40 animate-pulse bg-foreground/10" />
-          </div>
-          <div className="h-6 w-20 animate-pulse bg-foreground/10" />
+    <div>
+      {worthSorting && (
+        <div role="group" aria-label="Which datasets to show" className="-ml-3 mb-2 flex flex-wrap gap-x-1">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id} type="button" onClick={() => onWant(f.id)} aria-pressed={f === filter}
+              className={cn(
+                'min-h-10 border-b-2 px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ink',
+                f === filter ? 'border-ink font-medium text-ink' : 'border-transparent text-ink-mute hover:text-ink',
+              )}
+            >
+              {f.name} <span className="tabular ml-1 text-ink-mute">{datasets.filter(f.fits).length}</span>
+            </button>
+          ))}
         </div>
-      ))}
+      )}
+      {shown.length ? (
+        <ul className={cn(worthSorting && 'border-t border-ink/20')}>
+          {shown.map((d) => <Row key={d.id} dataset={d} slow={isSlow(d, asOf)} />)}
+        </ul>
+      ) : (
+        <p className="border-t border-ink/20 py-8 text-ink-mute">None right now.</p>
+      )}
+    </div>
+  )
+}
+
+function Row({ dataset: d, slow }: { dataset: DatasetListItem; slow: boolean }) {
+  const { icon: Icon, name: kind } = sourceOf(d)
+  return (
+    <li className="relative border-b border-ink/20 py-6">
+      <div className="grid items-start gap-x-8 gap-y-4 md:grid-cols-[minmax(0,1fr)_23rem] lg:grid-cols-[minmax(0,1fr)_25rem_auto]">
+        <div>
+          <h2 className="heading-display break-words text-2xl">
+            {/* The whole row opens it. */}
+            <Link
+              href={`/datasets/${d.id}`}
+              className="after:absolute after:inset-0 hover:underline hover:decoration-2 hover:underline-offset-4 focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-ink"
+            >
+              {d.name}
+            </Link>
+          </h2>
+          <p className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-ink-mute">
+            <span className="inline-flex items-center gap-2"><Icon className="h-4 w-4" aria-hidden /> {kind}</span>
+            <State dataset={d} slow={slow} />
+          </p>
+        </div>
+        <dl className="grid grid-cols-3 gap-x-4 text-sm">
+          <Fact name="Rows">{d.row_count?.toLocaleString('en-US') ?? 'Not yet'}</Fact>
+          <Fact name="Newest date">{d.newest_date ? fullDate(d.newest_date) : d.last_refreshed ? 'No dates' : 'Not yet'}</Fact>
+          <Fact name="Last load">{d.last_refreshed ? relativeTime(d.last_refreshed) : 'Not yet'}</Fact>
+        </dl>
+        {/* Above the link that covers the row. Its place is held, so the facts stay in line. */}
+        <div className="relative z-10 w-fit empty:hidden lg:w-28 lg:text-right lg:empty:block">
+          {d.eda_status === 'done' && (
+            <Link href={askAbout(d.id)} aria-label={`Ask a question about ${d.name}`} className={action('small')}>Ask</Link>
+          )}
+        </div>
+      </div>
+      <Latest dataset={d} />
+    </li>
+  )
+}
+
+function Fact({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-ink-mute">{name}</dt>
+      <dd className="tabular mt-0.5 font-medium">{children}</dd>
+    </div>
+  )
+}
+
+function State({ dataset: d, slow }: { dataset: DatasetListItem; slow: boolean }) {
+  const look = 'inline-flex items-center gap-2'
+  if (isReading(d)) {
+    return (
+      <span className={cn(look, 'text-ink')}>
+        <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
+        {slow ? 'Taking longer than it should' : 'Reading now'}
+      </span>
+    )
+  }
+  if (inTrouble(d)) {
+    return (
+      <span className={cn(look, 'font-medium text-ink')}>
+        <TriangleAlert className="h-4 w-4" aria-hidden />
+        {d.source_error ? 'Source not answering' : d.last_refreshed ? 'Last load did not finish' : 'Could not be read'}
+      </span>
+    )
+  }
+  return <span className={look}><Check className="h-4 w-4 text-forest" aria-hidden /> Ready</span>
+}
+
+/** What the last load brought, or why it brought nothing. */
+function Latest({ dataset: d }: { dataset: DatasetListItem }) {
+  if (isReading(d)) return null
+  if (d.source_error) return <p className="mt-3 max-w-3xl leading-relaxed">{d.source_error}</p>
+  if (d.eda_status === 'failed') return <p className="mt-3 max-w-3xl leading-relaxed">Open it to see why and to try again.</p>
+  if (!d.changed) return <p className="mt-3 text-ink-mute">Nothing to report from the last load.</p>
+  const { severity, text, more } = d.changed
+  return (
+    <p className="mt-3 flex max-w-3xl gap-3 leading-relaxed">
+      {severity !== 'info' && <TriangleAlert className="mt-1 h-4 w-4 shrink-0 text-vermillion" aria-label="Worth checking" />}
+      <span className={severity === 'info' ? 'text-ink-mute' : undefined}>
+        {text}{more > 0 && <span className="text-ink-mute"> And {count(more, 'other change')}.</span>}
+      </span>
+    </p>
+  )
+}
+
+/** A new account: a shop to look around in, or their own data. */
+function FirstData({ onAdded }: { onAdded: () => void }) {
+  const sample = useAddSample()
+  return (
+    <div className="space-y-8">
+      <div className="grid gap-8 lg:grid-cols-2">
+        <Tilt max={4}>
+          <section aria-labelledby="look-around" className="flex h-full flex-col items-start border border-ink bg-paper-card p-5 shadow-[8px_8px_0_#0A0A0A] sm:p-8">
+            <h2 id="look-around" className="heading-display text-3xl">Look around first</h2>
+            <p className="mb-5 mt-2 max-w-md leading-relaxed text-ink-mute">
+              A made-up shop with a few surprises in its orders. You can ask it anything, and delete it whenever you like.
+            </p>
+            <button type="button" onClick={() => sample.mutate(undefined, { onSuccess: onAdded })} disabled={sample.isPending} className={action('primary', 'mt-auto')}>
+              {sample.isPending ? 'Adding the shop…' : 'Try a sample shop'}
+            </button>
+          </section>
+        </Tilt>
+        <section aria-label="Use your own file">
+          <Dropzone onUploaded={onAdded} quiet className="h-full" />
+        </section>
+      </div>
+      <section aria-labelledby="connect">
+        <h2 id="connect" className="heading-display mb-4 text-2xl">Or connect a source that is read again every day</h2>
+        <Sources onCreated={onAdded} className="md:grid-cols-3" />
+      </section>
+    </div>
+  )
+}
+
+/** Two rows of the real height, so the page stays put when the list arrives. */
+function ListSkeleton() {
+  const bar = 'animate-pulse bg-ink/10 motion-reduce:animate-none'
+  return (
+    <div className="min-h-[60vh]">
+      <span className="sr-only" role="status">Loading your datasets</span>
+      <ul aria-hidden>
+        {[0, 1].map((i) => (
+          <li key={i} className="h-[14.75rem] border-b border-ink/20 py-6 md:h-[9.25rem]">
+            <div className={`h-7 w-56 max-w-full ${bar}`} />
+            <div className={`mt-3 h-4 w-40 ${bar}`} />
+            <div className={`mt-5 h-4 w-2/3 ${bar}`} />
+          </li>
+        ))}
+      </ul>
+      <WakingNotice pending className="mt-6" />
     </div>
   )
 }

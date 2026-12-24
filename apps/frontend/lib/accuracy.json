@@ -1,0 +1,146 @@
+{
+  "measured_on": "2026-12-24",
+  "engine": {
+    "measured_on": "2026-12-24",
+    "all": {
+      "tried": 864,
+      "found": 440,
+      "partly": 61,
+      "doubted": 68,
+      "missed": 281,
+      "wrong": 14
+    },
+    "by_weight": [
+      {
+        "from": 0,
+        "to": 0.02,
+        "tried": 264,
+        "found": 35,
+        "partly": 6,
+        "doubted": 33,
+        "missed": 185,
+        "wrong": 5
+      },
+      {
+        "from": 0.02,
+        "to": 0.05,
+        "tried": 234,
+        "found": 93,
+        "partly": 20,
+        "doubted": 31,
+        "missed": 84,
+        "wrong": 6
+      },
+      {
+        "from": 0.05,
+        "to": 0.1,
+        "tried": 198,
+        "found": 171,
+        "partly": 10,
+        "doubted": 4,
+        "missed": 11,
+        "wrong": 2
+      },
+      {
+        "from": 0.1,
+        "to": 0.2,
+        "tried": 102,
+        "found": 84,
+        "partly": 16,
+        "doubted": 0,
+        "missed": 1,
+        "wrong": 1
+      },
+      {
+        "from": 0.2,
+        "to": 1,
+        "tried": 66,
+        "found": 57,
+        "partly": 9,
+        "doubted": 0,
+        "missed": 0,
+        "wrong": 0
+      }
+    ],
+    "quiet": {
+      "tried": 480,
+      "false_alarm": 24
+    },
+    "quiet_by_noise": [
+      {
+        "noise": 0.08,
+        "tried": 160,
+        "false_alarm": 6
+      },
+      {
+        "noise": 0.14,
+        "tried": 160,
+        "false_alarm": 10
+      },
+      {
+        "noise": 0.25,
+        "tried": 160,
+        "false_alarm": 8
+      }
+    ]
+  },
+  "by_stamp": [
+    {
+      "stamp": "solid",
+      "exact": 411,
+      "partly": 60,
+      "wrong_place": 14,
+      "false_alarm": 24
+    },
+    {
+      "stamp": "caution",
+      "exact": 29,
+      "partly": 1,
+      "wrong_place": 0,
+      "false_alarm": 0
+    }
+  ],
+  "questions": {
+    "measured_on": "2026-12-24",
+    "model": "gemini-3.5-flash-lite",
+    "answerable": {
+      "tried": 32,
+      "right": 31,
+      "wrong": 1
+    },
+    "unanswerable": {
+      "tried": 8,
+      "right": 8
+    },
+    "misses": [
+      {
+        "question": "Do we sell more on weekends? Give me average daily revenue for weekends",
+        "outcome": "wrong",
+        "gave_table": false
+      }
+    ]
+  },
+  "documents": {
+    "model": "gemini-3.5-flash-lite",
+    "right": {
+      "tried": 64,
+      "match": 64,
+      "mismatch": 0,
+      "open": 0
+    },
+    "wrong": {
+      "tried": 64,
+      "match": 0,
+      "mismatch": 64,
+      "open": 0
+    },
+    "sentences": 32,
+    "backwards": {
+      "tried": 9,
+      "match": 0,
+      "mismatch": 9,
+      "open": 0
+    },
+    "measured_on": "2026-12-24"
+  }
+}

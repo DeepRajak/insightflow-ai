@@ -4,8 +4,7 @@
 
 @layer base {
   /* ─────────────────────────────────────────────────────────────
-     EDITORIAL PALETTE — paper & ink with a single vermillion mark.
-     Light is the canonical mode; dark inverts respectfully.
+     Paper and ink with a single vermillion mark. There is no dark mode.
      ───────────────────────────────────────────────────────────── */
   :root {
     --background: 38 30% 96%;       /* #FAF7F2 paper */
@@ -29,28 +28,6 @@
     --ring: 11 75% 47%;
     --radius: 0.125rem;             /* almost-sharp corners */
   }
-
-  .dark {
-    --background: 30 8% 6%;         /* deep paper */
-    --foreground: 38 30% 96%;
-    --card: 30 8% 9%;
-    --card-foreground: 38 30% 96%;
-    --popover: 30 8% 9%;
-    --popover-foreground: 38 30% 96%;
-    --primary: 11 80% 58%;
-    --primary-foreground: 30 8% 6%;
-    --secondary: 30 6% 14%;
-    --secondary-foreground: 38 30% 96%;
-    --muted: 30 6% 14%;
-    --muted-foreground: 38 12% 70%;
-    --accent: 11 80% 58%;
-    --accent-foreground: 30 8% 6%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 38 30% 96%;
-    --border: 38 12% 75%;           /* cream borders on dark */
-    --input: 38 12% 25%;
-    --ring: 11 80% 58%;
-  }
 }
 
 @layer base {
@@ -62,16 +39,19 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings: "ss01" 1, "cv11" 1, "kern" 1;
-    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    line-height: 1.65;
+    line-height: 1.5;
   }
 
   /* Prevent lopsided line-breaks on narrow screens */
   h1, h2, h3, h4, h5, h6 {
     text-wrap: balance;
+  }
+
+  /* Browsers give controls a normal width again, which would undo heading-display on a heading you can press. */
+  button, input, select, textarea {
+    font-stretch: inherit;
   }
 
   /* Prevent orphan words at paragraph ends */
@@ -83,127 +63,41 @@
     background: hsl(var(--primary));
     color: hsl(var(--primary-foreground));
   }
+
+  /*
+   * An open menu or dialog hides the overflow of the body. The page scrolls on html here, so that would
+   * only throw the sticky header back to the top of the page and move everything by a scrollbar's width.
+   */
+  html body[data-scroll-locked] {
+    overflow: visible !important;
+    margin-right: 0 !important;
+  }
 }
 
 /* ─────────────────────────────────────────────────────────────
    EDITORIAL UTILITIES
    ───────────────────────────────────────────────────────────── */
 @layer components {
-  /* Subtle paper grain */
-  .grain::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 1;
-    opacity: 0.55;
-    mix-blend-mode: multiply;
-    background-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  }
-
-  /* Drop cap */
-  .dropcap::first-letter {
-    font-family: var(--font-fraunces), serif;
-    font-weight: 600;
-    font-size: 4.2em;
-    line-height: 0.85;
-    float: left;
-    margin: 0.05em 0.1em 0 -0.05em;
-    color: hsl(var(--primary));
-    font-variation-settings: "opsz" 144, "SOFT" 0;
-  }
-
   /*
-   * Eyebrow — ALL CAPS section label.
-   * 11px: one step up from 10px for better legibility at the same visual weight.
-   */
-  .eyebrow {
-    @apply font-mono text-[11px] uppercase tracking-[0.2em] text-ink-mute;
-  }
-  .dark .eyebrow {
-    @apply text-muted-foreground;
-  }
-
-  /*
-   * heading-display — page h1 mastheads and large card titles.
-   * Only sets the Fraunces variation settings; size/weight/tracking
-   * are handled by Tailwind utilities on each element.
-   * WONK stays at 0 — professional product, not a type specimen.
+   * Every heading. The narrow, heavy cut keeps a whole finding ("Revenue fell 12.6% in the
+   * week of 14 Dec 2026") to two or three lines without shrinking it. Set only a size beside it.
    */
   .heading-display {
-    font-family: var(--font-fraunces), serif;
-    font-weight: 300;
-    letter-spacing: -0.04em;
+    font-weight: 600;
+    font-stretch: 80%;
+    line-height: 1;
+    letter-spacing: -0.008em;
     text-wrap: balance;
-    font-variation-settings: "opsz" 144, "SOFT" 0;
-  }
-
-  /*
-   * heading-section — h2/h3 secondary headings, typically italic.
-   * Uses opsz 144 for consistent letterform character across all heading sizes.
-   */
-  .heading-section {
-    font-family: var(--font-fraunces), serif;
-    font-weight: 300;
-    font-style: italic;
-    letter-spacing: -0.02em;
-    text-wrap: balance;
-    font-variation-settings: "opsz" 144, "SOFT" 0;
-  }
-
-  /*
-   * prose-lede — italic serif intro paragraph.
-   * Font-size stays at 1rem (matches text-base) so it doesn't break
-   * layouts that set size via Tailwind. Adds proper leading and opsz only.
-   */
-  .prose-lede {
-    font-family: var(--font-fraunces), serif;
-    font-style: italic;
-    font-size: 1rem;
-    line-height: 1.7;
-    font-variation-settings: "opsz" 48, "SOFT" 0;
-  }
-
-  /*
-   * prose-editorial — long-form body copy (AI summaries, report text).
-   * Has a reading-measure cap; safe to use in full-width article contexts.
-   */
-  .prose-editorial {
-    font-family: var(--font-fraunces), serif;
-    font-size: 1.125rem;
-    line-height: 1.8;
-    max-width: 72ch;
-    font-variation-settings: "opsz" 48, "SOFT" 0;
   }
 
   /* Numeric tabular helper */
   .tabular {
-    font-feature-settings: "tnum" 1, "lnum" 1;
     font-variant-numeric: tabular-nums lining-nums;
-  }
-
-  /* Editorial rule lines */
-  .rule {
-    @apply border-t border-ink;
-  }
-  .dark .rule {
-    @apply border-foreground/80;
   }
 
   /* Underlined link */
   .link {
     @apply underline decoration-from-font underline-offset-[6px] decoration-[1.5px] decoration-ink/40 transition-colors hover:decoration-primary;
-  }
-  .dark .link {
-    @apply decoration-foreground/40;
-  }
-
-  /* insight-lede — AI response key takeaway sentence */
-  .insight-lede {
-    font-family: var(--font-fraunces), serif;
-    font-size: 1.125rem;
-    line-height: 1.7;
-    font-variation-settings: "opsz" 120, "SOFT" 0;
   }
 }
 
@@ -228,4 +122,31 @@ html.lenis, html.lenis body {
 }
 .lenis.lenis-stopped {
   overflow: hidden;
+}
+
+/* Anything that moves with the scroll (components/motion) shows its finished state in print and when still. */
+@media print, (prefers-reduced-motion: reduce) {
+  [data-motion] {
+    --p: 1 !important;
+    transform: none !important;
+    opacity: 1 !important;
+    clip-path: none !important;
+  }
+}
+
+/* One switch for every CSS animation and transition. 1ms rather than none, so whatever waits for the end still hears it. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  body { background: #fff; }
+  * { print-color-adjust: exact; }
 }

@@ -1,104 +1,121 @@
 ---
 name: insightflow-architecture
-description: Project orientation for InsightFlow AI. Loads when starting any non-trivial task that touches multiple files, when the user asks "where does X live", when you're unsure which folder a new file belongs in, or when picking between Celery vs BackgroundTasks / Claude vs Gemini / etc. Reference for the stack, deployment profile, folder layout, and "how we do things here" conventions.
+description: Project orientation for InsightFlow AI. Loads when starting any non-trivial task that touches multiple files, when the user asks "where does X live", when you're unsure which folder a new file belongs in, or when a change could affect memory, the AI quota, private data or background work on the free server. Reference for the stack, deployment, folder layout, and "how we do things here" conventions.
 ---
 
-# InsightFlow AI — Architecture Orientation
+# InsightFlow AI: where things are and how we work
 
-You are working on **InsightFlow AI**, an AI-powered data analytics SaaS. Read this once at the start of any session that will touch more than one file.
+InsightFlow is the analyst that shows its receipts: it finds what changed in someone's data, tests the finding, and links
+every figure to its query. How the parts work together: `docs/ARCHITECTURE.md`. Direction: `docs/ROADMAP.md`. State of every page, with what is weak: `docs/REVIEW.md`.
 
-## Stack (Profile B — Bootstrap, no-CC)
+**It runs on free hosting, and that shapes the code.** One process with 512 MB and a tenth of a processor, which sleeps when
+nobody uses it. 15 AI calls a minute to each model, for everybody together.
 
-| Layer | Tech | Notes |
+## Stack
+
+| Layer | What | Notes |
 |---|---|---|
-| Frontend | Next.js 15 (App Router) + React 19 + Tailwind + shadcn/ui | Editorial aesthetic (Fraunces + Hanken + Plex Mono, vermillion #D2391E on paper #FAF7F2) |
-| Backend | FastAPI 0.115 (Python 3.12) + SQLAlchemy 2.0 async + Pydantic v2 | Modular monolith |
-| DB | **Neon Postgres** (cloud, pooled + non-pooled endpoints) + pgvector | DDL/Alembic must use the non-pooler endpoint |
-| Cache | **Upstash Redis** (`rediss://` TLS) | Rate limits + Redis blocklist for refresh tokens |
-| Storage | **Cloudflare R2** (S3-compatible) | Same boto3 client; `AWS_ENDPOINT_URL_S3` points at R2 |
-| LLM | **Gemini 2.5 Flash only** via Google AI Studio | Free tier 1500 req/day, 15 RPM; `thinking_config={"thinking_budget":0}` to save tokens |
-| Embeddings | `gemini-embedding-001` / `text-embedding-004` (768d) | pgvector cosine search; `ai_query_cache.embedding` is `vector(768)` |
-| Worker | **FastAPI `BackgroundTasks`** in-process | NOT Celery — `WORKER_MODE=in_process` |
-| Cron | **GitHub Actions** → HMAC-signed POST to `/internal/cron/*` | `SCHEDULER_MODE=github_actions` |
-| Auth | JWT (15min access / 7d refresh) + Google OAuth (`@react-oauth/google` + `google-auth` backend) | Refresh blocklist in Redis |
-| Billing | **Disabled** (`BILLING_ENABLED=false`) | All users effective `pro`; webhook stub returns 200 |
+| Frontend | Next.js 15 (App Router), React 19, Tailwind, TanStack Query | On Vercel. Three pieces come from shadcn/ui (`components/ui`: dialog, dropdown menu, sonner). Look and words: `docs/DESIGN.md` |
+| Type and colour | Special Gothic in two widths, ink on paper `#FAF7F2`, one red `#D2391E` | Red means "this changed" and nothing else |
+| Charts and 3D | Recharts, own HTML and SVG, three.js used directly | No Plotly, no Monaco, no animation library, no React Three Fiber |
+| Backend | FastAPI (Python 3.12), SQLAlchemy 2 async, Pydantic v2 | On Render, one process |
+| Database | Neon Postgres, Alembic migrations 0001 to 0009 | Migrations use the address without `-pooler`. `pgvector` is there for old migrations only |
+| Data | Polars reads and cleans, DuckDB answers | No pandas. The cleaned rows are saved once per load (`Dataset.clean_path`), and everything reads that copy |
+| Files | Cloudflare R2 through boto3 | `STORAGE_BACKEND=local` for development and tests |
+| AI | Gemini over plain HTTP. Claude if `ANTHROPIC_API_KEY` is set and a provider setting says `claude` | Names in `GEMINI_MODEL` and `GEMINI_FALLBACK_MODEL`. Google retires models often, so never write one into code |
+| Redis | Upstash, optional | Keeps used and ended refresh tokens and the count of AI calls for the day. Everything works without it. Rate limits do not use it |
+| Background work | FastAPI `BackgroundTasks`, in the same process | There is no Celery and no worker |
+| Schedule | GitHub Actions sends a signed POST to `/api/internal/cron/*` | Only mounted when `SCHEDULER_MODE=github_actions` |
+| Sign-in | Own tokens (15 minutes, and 7 days to renew), Google | Google uses a pop-up that returns a code, so the API needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` |
+| Email | Resend | Password resets and deliveries. Without it the site says so |
 
-**Deployment:** Render Free Web (backend, sleeps 15min) + Vercel Hobby (frontend). Switching to Profile A flips 5 env vars + adds Stripe/Anthropic keys + runs an embedding-dim backfill (see `/docs/upgrade-from-bootstrap.md` once written).
-
-## Folder map
+## Folders
 
 ```
 apps/backend/app/
-├── api/               # FastAPI routers — THIN. One file per resource. Mounted via api/router.py.
-├── models/            # SQLAlchemy ORM. UUID PKs, async-compatible.
-├── schemas/           # Pydantic v2 request/response. Match the API surface 1:1.
-├── services/          # Business logic. NO FastAPI imports here.
-│   ├── ai/            #   gemini_provider, router (failover), prompts, sql_safety, embedding_cache, service (facade)
-│   └── connectors/    #   postgres, mysql, rest_api (add: snowflake, bigquery, s3, gdrive)
-├── workers/           # Background tasks — expose <name>_impl async funcs; @celery_app.task wrapper only in Profile A
-├── database/          # session.py (async engine + AsyncSessionLocal); migrations/versions (Alembic)
-├── middleware/        # rate_limit (slowapi)
-├── utils/             # encryption (Fernet), jwt
-├── config.py          # Pydantic Settings — reads env, single source of truth
-├── dependencies.py    # get_db, get_current_user, get_current_workspace
-└── main.py            # FastAPI app + lifespan + CORS + /health
+  api/              One file per resource, thin. router.py mounts them. common.py: ready_dataset, in_utc
+  models/ schemas/  Tables, and request and response models that several files share
+  services/         The work. No routes here. A few files raise HTTPException, new ones raise their own errors
+    pipeline.py       Load a dataset and work out everything we store about it
+    etl_service.py, file_limits.py, cleaning_service.py, eda_service.py   read, check the size, clean, describe
+    query_service.py  DuckDB, the saved copy, the cache of open datasets
+    profile.py, kpi_service.py, metrics_service.py   what is in it, key figures, definitions
+    insights_service.py, anomaly.py, data_guard.py, goal_service.py   what changed, what looks wrong, pace
+    investigation/    engine, alternatives (the same change worked out other ways), story, service
+    documents/        reader (PDF, Word, slides), checker (blank, query, compare), service
+    evidence.py       Are the figures in this sentence in this result?
+    privacy.py        What a model may see. Everything sent to one goes through here
+    ai/               router (failover), budget (limits), prompts, service, wording (sentences by rule),
+                      answer_cache (same question, word for word), periods (dates in an answer),
+                      belongs (is each figure said of the right thing), sql_safety, the providers
+    connectors/       postgres, mysql, rest_api, and what they share: errors, frames, newest
+    brief_service.py, dashboard_service.py, share_service.py, delivery_service.py, pdf_service.py, mcp_tools.py
+    account_service.py, auth_service.py, google_auth.py, team_service.py, audit.py
+    recovery.py       Closes work that a restart cut off
+    sample_data.py, planted.py   the sample shop, and shops with a hidden change for the accuracy test
+  workers/          eda_worker (a dataset), report_worker (a PDF), insights_worker (a schedule)
+  middleware/       edge.py (size of requests, headers), rate_limit.py
+  utils/            heavy, lane, net (address checks), security (passwords), jwt, token_blocklist, encryption, text
+  templates/        The PDFs
+  database/         session.py, migrations/versions
+apps/backend/scripts/   run_local, measure_accuracy (writes lib/accuracy.json), build_example (writes the /example data)
 
 apps/frontend/
-├── app/
-│   ├── (auth)/{login,register}/page.tsx   # Editorial split layout — left aside + right form
-│   ├── (app)/                              # Protected layout (TODO: check session in layout.tsx)
-│   │   ├── datasets/page.tsx · [id]/page.tsx · [id]/chat/page.tsx
-│   │   ├── dashboards/page.tsx (TODO: new, [id])
-│   │   └── settings/page.tsx
-│   ├── d/[slug]/page.tsx     # TODO: public dashboard (no auth)
-│   └── page.tsx              # Landing
-├── components/
-│   ├── ui/         # shadcn/ui base
-│   ├── animated/   # decorative landing pieces (marquee, dot-pattern, magic-card…)
-│   ├── landing/    # 14 sections composing the editorial landing page
-│   ├── shared/     # Providers, GoogleSignInButton, smooth-scroll
-│   └── charts/ chat/ dashboard/ upload/   # FEATURE FOLDERS — currently empty, fill per add-frontend-page skill
-├── lib/api.ts      # SINGLE place for fetch — typed api.{auth,datasets,queries,…}
-└── (TODO) hooks/ store/
+  middleware.ts     Which addresses need an account
+  app/page.tsx, app/example, app/accuracy        public pages
+  app/(auth)        sign in, sign up, forgotten password
+  app/(app)         the product: dashboard (the Brief), ask, investigations, documents, goals, datasets, dashboards,
+                    settings (account, team, delivery, activity, assistants)
+  app/d, app/s, app/invite    shared dashboards, shared investigations, invites
+  components/       one folder per area, plus shared/ (buttons, forms, errors), motion/, three/, charts/, ui/
+  hooks/            every query and change. poll.ts: how to wait for the server
+  lib/api.ts        the only place that calls the API. lib/site.ts: addresses of the site, the code and the author
 ```
 
-## How we do things (non-obvious conventions)
+## Rules that are easy to break
 
-1. **Workers expose `<name>_impl`** plain async functions. Profile A wraps them in `@celery_app.task`; Profile B calls them via `BackgroundTasks.add_task(<name>_impl, ...)`. Don't import Celery anywhere except `celery_app.py` and the optional task wrappers.
+1. **SQL does the arithmetic, the model writes the sentences.** A figure that is not in the result is left out or replaced.
+   The trust grade comes from checks, never from the model. When a model is asked for a change, ask for the two levels and
+   subtract in code.
+2. **Say "accounts for", never that one thing brought about another.** The data shows where a change sits, not why.
+3. **Nothing reaches a model except through `services/privacy.py`.** Private values live in a separate copy with stand-ins.
+   A column nobody has looked at counts as private.
+4. **Every AI call goes through `complete_with_failover`,** which counts it: 200 a day for a workspace, 1,000 for the app.
+   Everything must still work when no model answers.
+5. **Every query from a person or a model goes through `query_service`,** which runs `sql_safety`. DuckDB has no files, no
+   network and no settings.
+6. **Memory is the tightest limit.** Loading a whole dataset happens inside `async with heavy_work():`, one at a time in the
+   whole app. Never nest it: the inner one waits for ever. Let go of a frame as soon as you can.
+7. **Long jobs wait in a `Lane`:** investigations, document checks and PDFs, one at a time each, with a limit per workspace.
+   Their rows must be closed by `recovery.py` after a restart. A dataset load is taken with `eda_worker.claim` first.
+8. **Nothing blocking on the event loop.** It stops everyone. Use `asyncio.to_thread`.
+9. **Every route is tied to a workspace and a role.** `get_current_workspace` lets a viewer read and asks for an editor on
+   every other method. `get_workspace_to_ask` and `require_admin` are the exceptions. `X-Workspace-Id` picks the workspace.
+   The database has no row-level security.
+10. **Read only the columns you show.** Lists must not load stored results. Database traffic is limited too.
+11. **What people see is a sentence** that says what happened and what to do. Driver errors, addresses and keys never reach
+    a page or a log. Connection settings are stored encrypted (`dataset.connection["_encrypted"]`).
+12. **Anything someone could ask about later** goes in the log with `audit.record(...)`, before the commit.
 
-2. **Profile-gated mounting:** `api/router.py` only includes `internal_cron.router` when `SCHEDULER_MODE=='github_actions'`. Use the same pattern when adding profile-specific routes.
+After changing the engine, a prompt or a model, run `scripts/measure_accuracy.py`. The top of the file lists its parts: `engine`
+needs no AI, `questions` and `documents` call a real model, `publish` writes the page.
 
-3. **Workspace gating is a dependency, not a manual check:** every authenticated route depends on `get_current_workspace`. Inside the handler, every read/write filters/sets `workspace_id`. There's no row-level security in the DB — it's enforced at the service layer.
+## Run and test, without any cloud service
 
-4. **Encrypted connection configs:** `dataset.connection` JSONB stores `{"_encrypted": "<fernet>", "table": "foo"}`. Encrypt with `app.utils.encryption.encrypt(json.dumps(cfg))` before write; decrypt only at query time.
+```powershell
+cd apps/backend;  .venv/Scripts/python.exe scripts/run_local.py          # API on :8000, SQLite, a local folder
+cd apps/frontend; npm run dev:local                                      # the site, using that API
+cd apps/backend;  .venv/Scripts/python.exe -m pytest -n 2; ruff check app tests scripts
+cd apps/frontend; npm run typecheck; npm run lint
+```
 
-5. **`bg.add_task` runs AFTER the response is sent.** Don't `await` it. If you need to await long work in the request path, you're doing it wrong — push to background.
+**The `.env` files in this project point at live services.** Do not start the app with them for a test, do not run Alembic
+with them, and never print them.
 
-6. **AI cache check is the FIRST step of any NL query.** `embedding_cache.lookup` → if hit, return immediately; only call the provider on miss. This is what makes recurring questions free.
+## Other skills
 
-7. **`sql_safety.validate_sql` is non-negotiable.** Every SQL string that comes from either the LLM or the user runs through it before execution. AST-based — comment injection and multi-statement attempts are blocked.
-
-8. **Gemini SDK quirks:**
-   - `thinking_config={"thinking_budget": 0}` disables Flash's thinking budget (which otherwise eats output tokens)
-   - The capability is detected at module load (`_THINKING_CONFIG_SUPPORTED`) — don't pass it on older SDKs
-   - JSON responses sometimes come wrapped in ```json fences — `_extract_response_text` in `gemini_provider.py` handles it
-
-9. **The `audit` test suite is empty.** New code doesn't have a regression net — add a test alongside the code if you're touching anything in `services/ai/` or `services/cleaning_service.py`.
-
-## Before you write code
-
-Use the PDRC loop from Directive §1.1:
-- **PLAN** — what + why + dependencies + files affected
-- **DECIDE** — pick between options, state the reason (production constraint, not popularity)
-- **RUN** — write complete files, no ellipsis, async-first
-- **CHECK** — does it compile? handle the unhappy path? validate inputs? match the PRD?
-
-## Need a specific pattern?
-
-- New API route → use **add-api-endpoint** skill
-- New connector → use **add-connector** skill
-- New page → use **add-frontend-page** skill
-- New chart → use **add-chart-type** skill
-- EDA stuck → use **debug-eda-failure** skill
-
-Reference docs: `InsightFlow_AI_Complete_PRD.md` is the WHAT; `MASTER_IMPLEMENTATION_DIRECTIVE.md` is the HOW.
+- New route: **add-api-endpoint**
+- New page or section: **add-frontend-page**
+- New chart: **add-chart-type**
+- New data source: **add-connector**
+- A dataset does not finish loading: **debug-eda-failure**

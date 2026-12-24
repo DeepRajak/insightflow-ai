@@ -1,229 +1,131 @@
 ---
 name: add-frontend-page
-description: Use when adding a new Next.js page to InsightFlow's frontend — including pages under app/(app)/ (protected), app/(auth)/ (auth flows), app/d/[slug]/ (public dashboard), or new top-level routes. Encodes the editorial styling system, auth gating, TanStack Query data fetching, api.ts client convention, motion patterns, and the layout shell.
+description: Use when adding a new Next.js page to InsightFlow's frontend, or a new section of the app, including pages under app/(app)/ (need an account), app/(auth)/ (sign-in), public pages such as /example, and shared links under app/d, app/s and app/invite. Covers the files a new section needs, protection, data fetching, loading, empty and failed states, forms, and the look.
 ---
 
-# Add a Next.js page to InsightFlow
+# Add a page to InsightFlow
 
-The frontend uses Next.js 15 App Router with the editorial aesthetic ("Bloomberg Terminal × Wallpaper Magazine"): Fraunces serif + Hanken Grotesk sans + IBM Plex Mono, paper `#FAF7F2` + ink + vermillion `#D2391E` accent.
+Read `docs/DESIGN.md` before you write markup. It holds the type, the colours, the words, the motion
+rules and the parts. `app/(app)/goals/page.tsx` is a good page to start from.
 
-## 1. Plan first
+## 1. Decide first
 
 ```
-ROUTE: [/datasets/[id]/sql — for example]
-GROUP: [(app) protected | (auth) | top-level public]
-PURPOSE: [one sentence — what the user does here]
-DATA: [list every API call this page needs — read + write]
-LOADING STATE: [skeleton | spinner | partial render]
-EMPTY STATE: [how to invite the user when there's nothing yet]
-ERROR STATE: [toast | inline | full-page]
-MUTATIONS: [list — and what they invalidate via React Query]
+ADDRESS:     [/goals]
+WHO SEES IT: [people with an account | anyone | anyone with the link]
+PURPOSE:     [one sentence. It becomes the line under the title]
+MAIN ACTION: [one]
+DATA:        [every call it makes]
+EMPTY:       [what is there before there is anything, and the one thing to do]
+FAILED:      [what did not load, and "Try again"]
+PHONE:       [what moves or folds at 375px]
 ```
 
-## 2. Pick the right route group
+## 2. Which folder
 
-- `app/(auth)/...` — Login / register / password-reset. Renders edge-to-edge with no app chrome.
-- `app/(app)/...` — Protected. Wraps in `(app)/layout.tsx` which (TODO) checks session and redirects to `/login` if absent.
-- `app/d/[slug]/...` — Public, no auth, server-rendered. For shareable links.
-- `app/page.tsx` — Landing page.
+| Folder | For | Note |
+|---|---|---|
+| `app/(app)/` | Everything behind an account | Has the menu. Needs the four steps below |
+| `app/(auth)/` | Sign in, sign up, passwords | Shares one frame, `auth-page.tsx` |
+| `app/<name>/` | Public pages: `/example`, `/accuracy` | Use `PageHeader` from `components/landing/page-header.tsx`. Add them to `app/sitemap.ts`. Best if they need no server, which may be asleep |
+| `app/d/`, `app/s/`, `app/invite/` | Links people share | Drawn in the browser. The layout says `noindex` and `no-referrer`, and the preview text gives nothing away |
 
-## 3. Page file structure
+**A new section of the app needs all of these:**
 
-### A — Page component skeleton
+1. `app/(app)/<name>/page.tsx`
+2. `app/(app)/<name>/layout.tsx` with `export const metadata: Metadata = { title: 'Goals' }`. The page is a client component
+   and cannot set its own title.
+3. The address in `matcher` in `middleware.ts`, as a plain string. Without it, signed-out people see an empty app instead
+   of the sign-in form.
+4. The address in `disallow` in `app/robots.ts`.
+5. An entry in `NAV` in `app/(app)/layout.tsx`, if it belongs in the menu. There are seven, which is about the most that fit.
+
+Protection is not your job inside a page. `middleware.ts` sends signed-out people to sign in, `(app)/layout.tsx` handles a
+session that ends, and the API checks every request.
+
+## 3. The page
 
 ```tsx
-// app/(app)/datasets/[id]/sql/page.tsx
 'use client'
 
-import { useState } from 'react'
-import { useRouter, useParams } from 'next/navigation'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { motion } from 'framer-motion'
-import { toast } from 'sonner'
-import Link from 'next/link'
-
-import { api, ApiError } from '@/lib/api'
-
-export default function SqlEditorPage() {
-  const { id } = useParams<{ id: string }>()
-  const router = useRouter()
-  const qc = useQueryClient()
-  const [sql, setSql] = useState('SELECT * FROM data LIMIT 10')
-
-  const { data: dataset, isLoading } = useQuery({
-    queryKey: ['dataset', id],
-    queryFn: () => api.datasets.get(id),
-  })
-
-  const runQuery = useMutation({
-    mutationFn: () => api.queries.sql({ dataset_id: id, sql }),
-    onSuccess: () => {
-      toast.success('Query executed')
-      qc.invalidateQueries({ queryKey: ['queries', id] })
-    },
-    onError: (err) => {
-      toast.error(err instanceof ApiError ? err.message : 'Query failed')
-    },
-  })
-
-  if (isLoading) return <PageSkeleton />
-  if (!dataset) return <NotFound />
-
+export default function GoalsPage() {
+  const { data, isLoading, isError, refetch } = useGoals()
+  const { canEdit } = useWorkspace()
   return (
-    <div className="container py-8">
-      <PageHeader title={dataset.name} subtitle="SQL Editor" />
-      {/* ... */}
+    <div>
+      <PageHead title="Goals" actions={canEdit && <button type="button" className={action()}>Set a goal</button>}>
+        What each period is heading for.
+      </PageHead>
+      <div className="pt-10">
+        {isLoading ? <Loading /> : isError && !data ? (
+          <LoadError what="your goals" onRetry={() => refetch()} />
+        ) : data?.length ? <List goals={data} /> : <Empty />}
+      </div>
     </div>
   )
 }
 ```
 
-### B — Page chrome (the editorial system)
-
-Standard sections:
+A page with an id reads it with React's `use`:
 
 ```tsx
-// Eyebrow + title + tagline
-<motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}>
-  <span className="eyebrow">Section A — Inputs</span>
-  <h1 className="mt-3 font-serif text-3xl font-light leading-tight tracking-tightest sm:text-4xl"
-      style={{ fontVariationSettings: '"opsz" 144' }}>
-    Write your <span className="italic text-vermillion">SQL</span>.
-  </h1>
-</motion.div>
+export default function DocumentPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params)
 ```
 
-Utility classes already defined in `globals.css`:
-- `.eyebrow` — small uppercase mono tag (`font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground`)
-- `.drop-cap` — first-letter big serif drop cap
-- `.rule` — full-width 1px ink rule
-- `.link` — underline-on-hover ink link
-- `.grain` — paper-noise SVG background
+- The title comes from `PageHead` in `components/shared/page-head.tsx` and follows `docs/DESIGN.md`, 9.6. No label above it, no italics, no coloured words.
+- Buttons: `action('primary' | 'secondary' | 'small' | 'quiet')` from `components/shared/action.tsx`. One primary per view.
+- Figures in columns: `tabular`. `font-mono` is for code only.
+- Hide what a viewer may not do with `canEdit` from `useWorkspace()`.
 
-Color tokens (Tailwind):
-- `bg-paper` / `bg-paper-soft` / `bg-background`
-- `text-foreground` (ink) / `text-vermillion` / `text-muted-foreground`
-- `border-foreground/20` for subtle dividers
+## 4. Data
 
-Type:
-- `font-serif` — Fraunces (variable, supports `opsz`, `SOFT`, `WONK` axes via `style={{ fontVariationSettings: ... }}`)
-- `font-sans` (default) — Hanken Grotesk
-- `font-mono` — IBM Plex Mono (for eyebrows, technical labels, footer chrome)
+- Every call is a typed method in `lib/api.ts`. Components never call `fetch`.
+- Every query and change is a hook in `hooks/`, so two pages share one cache entry. See `hooks/use-goals.ts`.
+- Keys of lists hold the workspace: `['goals', workspaceKey()]` from `hooks/poll.ts`.
+- To wait for work on the server: `refetchInterval: (q) => pollWhile(q, runningIds)` from the same file. It asks less and
+  less often and stops after fifteen minutes. Never use a fixed interval.
+- After a change, invalidate every list that shows it. The Brief (`['brief']`) usually does.
 
-### C — Auth gating
+## 5. Loading, empty, failed
 
-`(app)/layout.tsx` should redirect to `/login` if no token (TODO: not currently checked in `layout.tsx`). Until that's fixed, every `(app)/` page should:
+| State | Use |
+|---|---|
+| Loading | Grey blocks in the shape and height of what is coming, plus `<WakingNotice pending />` from `components/shared/waking.tsx`. It explains a sleeping server after 4 seconds |
+| A list that failed | `<LoadError what="your goals" onRetry={...} />` from `components/shared/load-error.tsx` |
+| One item that failed | `<PageProblem error what back onRetry />` from `components/brief/page-problem.tsx`. It says "not here" only when the server said 404 |
+| Needs a dataset first | `<NeedsData />` from `components/brief/needs-data.tsx`: "Add your data" (`/datasets?add=1`) and "Try a sample shop" |
+| Empty | A heading, one sentence, one action |
+| A long list | `ListTools` and `NoMatch` from `components/brief/list-tools.tsx`, from six entries |
 
-```tsx
-useEffect(() => {
-  if (!getAccessToken()) router.replace('/login')
-}, [router])
-```
+Never say something was deleted, and never show an empty state, because a request failed.
 
-### D — Data fetching: TanStack Query, NEVER raw fetch
+## 6. Forms and messages
 
-```tsx
-// ✅ Correct
-const { data, isLoading } = useQuery({
-  queryKey: ['datasets'],
-  queryFn: api.datasets.list,
-  staleTime: 30_000,
-})
+- `TextField`, `PasswordField`, `FormError` and `SubmitButton` from `components/shared/form-field.tsx`. Read the values with
+  `readForm`. For other fields, `FIELD` from `components/shared/field.ts` has the look.
+- What went wrong stands in the form, in `FormError`. It does not fade away.
+- `toast` from `sonner` is for things that worked, and for failures without a form. Offer "Undo" where you can.
+- Ask before deleting with `DeleteDialog` from `components/shared/delete-dialog.tsx`.
 
-// ❌ Wrong
-useEffect(() => {
-  fetch('/api/sources').then(r => r.json()).then(setData)
-}, [])
-```
+## 7. Motion and weight
 
-For mutations, use `useMutation` + invalidate the cache key:
+- `Reveal`, `Parallax`, `Lift` and `Tilt` from `components/motion`. There is no animation library. They stand still when
+  someone prefers less motion, in print and without JavaScript.
+- 3D is three.js, used directly through `useScene` in `components/three`. It is always a drawing first. Do not import
+  three.js anywhere else, and do not add React Three Fiber.
+- Load charts and other heavy parts with `next/dynamic`, and hold their height while they load.
 
-```tsx
-const deleteDataset = useMutation({
-  mutationFn: api.datasets.delete,
-  onSuccess: () => qc.invalidateQueries({ queryKey: ['datasets'] }),
-})
-```
+## 8. Look at it
 
-### E — API client method (in `lib/api.ts`)
-
-NEVER `fetch()` from a component. Add the call to `api.ts` first:
-
-```typescript
-// lib/api.ts
-queries: {
-  // ...
-  sql: (body: { dataset_id: string; sql: string }) =>
-    request<{ result_data: { columns: string[]; rows: unknown[][] }; execution_ms: number }>(
-      '/queries/sql', { method: 'POST', body: JSON.stringify(body) },
-    ),
-}
-```
-
-## 4. Loading + empty + error states
-
-Every data-driven page needs all three:
-
-```tsx
-if (isLoading) {
-  return (
-    <div className="container py-8 space-y-4">
-      <Skeleton className="h-12 w-1/2" />
-      <Skeleton className="h-64 w-full" />
-    </div>
-  )
-}
-
-if (!data || data.length === 0) {
-  return <EmptyState
-    title="No datasets yet"
-    cta="Upload your first CSV"
-    onClick={() => router.push('/datasets?upload=true')}
-  />
-}
-```
-
-Use `<Skeleton>` from `components/ui/skeleton.tsx` (shadcn).
-
-## 5. Animation
-
-Use `framer-motion` for entry animations on big sections. Keep it subtle:
-
-```tsx
-<motion.div
-  initial={{ opacity: 0, y: 20 }}
-  animate={{ opacity: 1, y: 0 }}
-  transition={{ duration: 0.5, ease: [0.25, 0.46, 0.45, 0.94] }}
->
-```
-
-Do NOT use R3F — removed due to React 19 incompatibility. Stick to CSS animations and `framer-motion`.
-
-## 6. Toasts: `sonner`
-
-```tsx
-import { toast } from 'sonner'
-
-toast.success('Saved')
-toast.error('Something went wrong')
-toast.info('Processing in background')
-```
-
-Already wired in `components/shared/Providers.tsx` via `<Toaster />`.
-
-## 7. CHECK before declaring done
+`npm run dev:local` uses the local API. Plain `npm run dev` reads `.env.local`, which can point at the live server.
 
 ```
-□ File at correct route group (app/(app)/ vs (auth)/ vs d/)
-□ Uses TanStack Query (or RSC fetch in server components) — NO raw fetch in components
-□ api.ts has a typed method for every endpoint this page calls
-□ Loading + empty + error states all rendered (not just happy path)
-□ Editorial system used (eyebrow, font-serif title with italic vermillion accent)
-□ Auth-gated pages redirect to /login if no token
-□ Framer-motion entry animation on the main content block (duration 0.5)
-□ Toasts via sonner for mutations
-□ Mobile responsive — test at 375px viewport (landing pages: down to 375; app: down to 768)
-□ Navigated to in a browser; checked Network tab for no 404 / 500 / CORS errors
-□ Typecheck clean: cd apps/frontend && npx tsc --noEmit
+[ ] Title, matcher, robots and menu are done for a new section
+[ ] Loading, empty, failed, viewer and "not here" all look right
+[ ] 375px wide, keyboard only, and with less motion
+[ ] Nothing jumps while it loads
+[ ] One h1, and headings go down one level at a time
+[ ] Every sentence says what happened, then what to do
+[ ] npm run typecheck and npm run lint are clean
 ```

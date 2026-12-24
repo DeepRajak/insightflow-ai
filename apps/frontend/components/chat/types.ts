@@ -1,10 +1,12 @@
 import type { AIQueryResponse } from '@/lib/api'
 
-export type ChatMessage =
-  | { id: string; role: 'user'; text: string; ts: number }
-  | { id: string; role: 'assistant'; payload: AIQueryResponse; ts: number }
-
-export interface ChatSuggestion {
-  label: string
+/** One question and what came of it. */
+export interface Turn {
+  id: string
   question: string
+  askedAt: number
+  /** `writing`: the figures are in and the sentence about them is still being written. */
+  state: 'waiting' | 'writing' | 'done' | 'failed' | 'stopped'
+  answer?: AIQueryResponse
+  problem?: string
 }

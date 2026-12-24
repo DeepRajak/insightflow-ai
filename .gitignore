@@ -46,6 +46,8 @@ next-env.d.ts
 # Env files (NEVER commit)
 .env
 .env.local
+apps/backend/.local/
+apps/backend/.local-storage/
 .env.*.local
 !.env.example
 
@@ -64,14 +66,7 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Docker volumes
-docker/.data/
-docker/postgres-data/
-docker/redis-data/
-docker/minio-data/
-
 # Project-local
-/datasets/uploaded/
 *.duckdb
 *.db
 *.sqlite
@@ -79,3 +74,9 @@ docker/minio-data/
 # Build artifacts
 *.pdf.tmp
 *.png.tmp
+
+# Pictures from the browser test
+apps/frontend/tests/failures/
+
+# Personal settings of Claude Code
+.claude/settings.local.json

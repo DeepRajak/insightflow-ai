@@ -1,4 +1,4 @@
-"""Insights + api_keys tables (Phase 5B).
+"""Insights + api_keys tables.
 
 Revision ID: 0002
 Revises: 0001

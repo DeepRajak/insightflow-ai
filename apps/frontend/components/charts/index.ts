@@ -1,17 +1,9 @@
 /**
- * Barrel exports for the charts package.
- * Always import from '@/components/charts' — never the individual files.
+ * Charts load their drawing code when a chart is on screen, so importing from here is cheap.
+ * A page that only needs a table should import './data-table' directly.
  */
-export { ChartRenderer } from './chart-renderer'
-export { ChartShell } from './chart-shell'
+export { ChartRenderer, preloadCharts } from './chart-renderer'
+export { coversOf } from './covers'
 export { DataTable } from './data-table'
-export { BarChart } from './bar-chart'
-export { LineChart } from './line-chart'
-export { AreaChart } from './area-chart'
-export { PieChart } from './pie-chart'
-export { ScatterChart } from './scatter-chart'
-export { HistogramChart } from './histogram-chart'
-export { HeatmapChart } from './heatmap-chart'
-export { BoxChart } from './box-chart'
-export type { ChartConfig, ChartType, ResultData, ChartProps } from './types'
-export { EDITORIAL_PALETTE, VERMILLION, INK, PAPER, INK_MUTE } from './types'
+export { suggestChart } from './plan'
+export type { ChartConfig, ResultData } from './types'

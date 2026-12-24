@@ -14,6 +14,12 @@ class DatasetUploadResponse(BaseModel):
     message: str | None = None
 
 
+class DataChange(BaseModel):
+    severity: Literal["info", "warning", "critical"]
+    text: str
+    more: int  # other things that changed at the same load
+
+
 class DatasetListItem(BaseModel):
     id: uuid.UUID
     name: str
@@ -21,9 +27,13 @@ class DatasetListItem(BaseModel):
     eda_status: str
     row_count: int | None = None
     col_count: int | None = None
+    is_sample: bool = False
+    source_error: str | None = None  # why the last load from the source failed
+    last_refreshed: datetime | None = None
+    newest_date: str | None = None  # last day in the date column
+    changed: DataChange | None = None  # the most serious difference found at the last load
     created_at: datetime
-
-    model_config = {"from_attributes": True}
+    updated_at: datetime
 
 
 class DatabaseConnectionRequest(BaseModel):
@@ -55,17 +65,13 @@ class ConnectionTestResponse(BaseModel):
     tables: list[str] | None = None
 
 
-class DatasetDetailResponse(BaseModel):
-    id: uuid.UUID
-    name: str
-    source_type: str
-    eda_status: str
-    row_count: int | None = None
-    col_count: int | None = None
+class DatasetDetailResponse(DatasetListItem):
     schema_info: dict[str, Any] | None = None
     eda_report: dict[str, Any] | None = None
     ai_summary: str | None = None
     kpis: list[dict[str, Any]] | None = None
     cleaning_report: dict[str, Any] | None = None
     metrics: list[dict[str, Any]] = []
-    created_at: datetime
+    context_notes: str | None = None
+    refresh_cadence: str | None = None
+    pulse: dict[str, Any] | None = None

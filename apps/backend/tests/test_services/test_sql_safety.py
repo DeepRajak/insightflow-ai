@@ -1,15 +1,11 @@
-"""Fuzz suite for the SQL safety validator.
-
-Per directive §3.1.e and Phase 7 review checklist — the regex blocklist v2.0
-approach was REPLACED. This file proves the AST-based validator catches every
-class of bypass that broke the old approach.
-"""
+"""The SQL safety validator: what it lets through, and the tricks it has to catch."""
 from __future__ import annotations
+
+import time
 
 import pytest
 
 from app.services.ai.sql_safety import enforce_limit, validate_sql
-
 
 # ─── Allowed queries (should pass) ─────────────────────────────────────────
 
@@ -36,6 +32,9 @@ ALLOWED = [
     # Multiline with comments
     "-- this is the lede\nSELECT 1",
     "SELECT 1 /* inline comment */ FROM data",
+    # Any character may appear inside quotes and comments
+    "SELECT 'a\u00a0b\u200bc' AS \"zero\u200bwidth\" FROM data -- caf\u00e9\u00a0au lait",
+    "SELECT caf\u00e9, \u6771\u4eac FROM data",
 ]
 
 
@@ -64,6 +63,10 @@ FORBIDDEN = [
     "REVOKE ALL ON data FROM public",
     "EXEC sp_dangerous",
     "CALL stored_proc()",
+    # DuckDB takes this for one statement that starts with WITH
+    "WITH x AS (SELECT 1 AS a) MERGE INTO data USING x ON false WHEN NOT MATCHED THEN INSERT VALUES (1)",
+    "PIVOT data ON region",
+    'SELECT * FROM "read_text"(\'/etc/passwd\')',
 ]
 
 
@@ -73,7 +76,7 @@ def test_forbidden_sql_fails(sql: str):
     assert not ok, f"Should have been rejected: {sql}"
 
 
-# ─── Bypass attempts the old regex blocklist missed ───────────────────────
+# ─── Bypass attempts that a list of forbidden words would miss ────────────
 
 @pytest.mark.parametrize(
     "sql,reason_hint",
@@ -108,6 +111,14 @@ def test_bypass_attempts_rejected(sql: str, reason_hint: str):
         )
 
 
+# DuckDB reads every one of these as a space. A check that looks for "main." does not.
+@pytest.mark.parametrize("space", list("\u00a0\u2000\u2003\u2009\u200b\u202f\u205f\u2060\u3000\ufeff\u200d\u00ad\x0b\x0c\x00"))
+@pytest.mark.parametrize("sql", ["SELECT * FROM main{}.data", "SELECT{}* FROM data", "SELECT 1 -- it's\nFROM main{}.data -- '"])
+def test_unusual_spaces_are_named(sql, space):
+    ok, reason = validate_sql(sql.format(space))
+    assert not ok and f"U+{ord(space):04X}" in reason
+
+
 # ─── enforce_limit ─────────────────────────────────────────────────────────
 
 def test_enforce_limit_appends_when_absent():
@@ -138,9 +149,7 @@ def test_enforce_limit_case_insensitive():
 
 
 def test_enforce_limit_detects_newline_prefixed_limit():
-    # Regression: the Monaco SQL editor produces multi-line SQL where LIMIT
-    # is on its own line. Previously the substring " LIMIT " check failed
-    # and we appended a second LIMIT, crashing DuckDB.
+    # People write LIMIT on a line of its own. A second one would make DuckDB refuse the query.
     sql = "SELECT *\nFROM data\nLIMIT 100"
     out = enforce_limit(sql)
     assert out.upper().count("LIMIT") == 1, f"Expected single LIMIT, got: {out!r}"
@@ -158,3 +167,23 @@ def test_enforce_limit_does_not_match_limit_inside_identifier():
     sql = "SELECT limit_amount FROM data"
     out = enforce_limit(sql)
     assert "LIMIT 1000" in out.upper(), f"Should have appended LIMIT, got: {out!r}"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT " + "(" * 600 + "1" + ")" * 600,
+    "SELECT " + "+".join(["n"] * 600) + " FROM data",
+    "SELECT " + ", ".join(f"a{i}" for i in range(1500)) + " FROM data",
+])
+def test_a_long_query_does_not_hold_up_the_server(sql):
+    """Everyone shares one process, and this runs in it before the query does."""
+    start = time.perf_counter()
+    validate_sql(sql)
+    assert enforce_limit(sql, 5) == f"{sql} LIMIT 5"
+    assert time.perf_counter() - start < 0.5
+
+
+def test_comments_go_and_the_rest_stays_as_it_was_written():
+    sql = "SELECT a -- one\n, 'x -- y' AS b /* two */ FROM data;  "
+    assert enforce_limit(sql, 5).split() == "SELECT a , 'x -- y' AS b FROM data LIMIT 5".split()
+    assert enforce_limit("SELECT 1 AS limit_ -- LIMIT 3") == "SELECT 1 AS limit_ LIMIT 1000"
+    assert validate_sql("SELECT 1; ; -- done") == (True, "") and not validate_sql("SELECT 1; SELECT 2;")[0]

@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -22,7 +22,12 @@ class User(Base):
     password: Mapped[str | None] = mapped_column(String(255), nullable=True)
     provider: Mapped[str] = mapped_column(String(50), default="email")
     plan: Mapped[str] = mapped_column(String(20), default="free")
+    # Unused since payments were taken out. The column stays, so no migration is needed.
     stripe_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Set once Google or a link sent to the address has shown that this person owns it.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Written into every token. Raising it signs the person out everywhere. Empty counts as 0.
+    token_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

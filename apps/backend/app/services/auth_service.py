@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User, Workspace, WorkspaceMember
 from app.utils.security import hash_password, verify_password
+
+
+class EmailTaken(Exception):
+    """There is an account with this address already."""
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
@@ -27,17 +33,25 @@ async def create_user(
     password: str | None,
     provider: str = "email",
 ) -> User:
-    """Create user + a default workspace + an owner membership row."""
+    """Create user + a default workspace + an owner membership row.
+
+    No password means Google vouched for the address.
+    """
     user = User(
         name=name,
         email=email.lower(),
-        password=hash_password(password) if password else None,
+        password=await hash_password(password) if password else None,
         provider=provider,
+        email_verified_at=None if password else datetime.now(UTC),
     )
     db.add(user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:  # someone else registered it a moment ago
+        await db.rollback()
+        raise EmailTaken from exc
 
-    workspace = Workspace(owner_id=user.id, name=f"{name}'s Workspace")
+    workspace = Workspace(owner_id=user.id, name=f"{name[:200]}'s Workspace")
     db.add(workspace)
     await db.flush()
 
@@ -50,15 +64,65 @@ async def create_user(
 
 async def authenticate_user(db: AsyncSession, email: str, password: str) -> User | None:
     user = await get_user_by_email(db, email)
-    if not user or not user.password:
-        return None
-    if not verify_password(password, user.password):
-        return None
-    return user
+    # Checked even without an account, so the time taken does not tell which addresses have one.
+    right = await verify_password(password, user.password if user else None)
+    return user if right else None
+
+
+def address_confirmed(user: User) -> bool:
+    """An account without a password can only have been opened through Google."""
+    return user.email_verified_at is not None or user.password is None
+
+
+def end_sessions(user: User) -> None:
+    """Every token given out so far stops working."""
+    user.token_version = (user.token_version or 0) + 1
+
+
+async def confirm_address(db: AsyncSession, user: User) -> bool:
+    """Google or an emailed link has shown that this person owns the address.
+
+    Registering does not check that, so someone else may have made the account first and be
+    waiting with its password. When the address was never confirmed, the password and the
+    sessions end here. Returns whether that was needed. The caller commits.
+
+    The database compares and counts, not the copy in `user`: that can be older than a
+    password change which is being saved at this moment.
+    """
+    if user.email_verified_at:
+        return False
+    now = datetime.now(UTC)
+    mine = update(User).where(User.id == user.id, User.email_verified_at.is_(None)).execution_options(
+        synchronize_session=False
+    )
+    ended = await db.execute(mine.where(User.password.is_not(None)).values(
+        password=None, email_verified_at=now, token_version=func.coalesce(User.token_version, 0) + 1
+    ))
+    await db.execute(mine.values(email_verified_at=now))
+    await db.refresh(user)
+    return ended.rowcount > 0
+
+
+async def change_password(db: AsyncSession, user: User, password: str) -> bool:
+    """Save a new password and end every session, if the account is still as this request found it."""
+    version = user.token_version or 0
+    values = {"password": await hash_password(password), "token_version": version + 1}
+    if not user.password:  # only Google could have let them in so far, so their address is confirmed
+        values["email_verified_at"] = user.email_verified_at or datetime.now(UTC)
+    saved = await db.execute(
+        update(User).where(
+            User.id == user.id, func.coalesce(User.token_version, 0) == version,
+            User.password.is_not_distinct_from(user.password),
+        ).values(values).execution_options(synchronize_session=False)
+    )
+    if not saved.rowcount:
+        return False
+    await db.refresh(user)
+    return True
 
 
 async def get_user_default_workspace(db: AsyncSession, user_id: uuid.UUID) -> Workspace | None:
     res = await db.execute(
-        select(Workspace).where(Workspace.owner_id == user_id).limit(1)
+        select(Workspace).where(Workspace.owner_id == user_id).order_by(Workspace.created_at).limit(1)
     )
     return res.scalar_one_or_none()

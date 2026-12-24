@@ -1,7 +1,7 @@
 [project]
 name = "insightflow-backend"
 version = "0.1.0"
-description = "InsightFlow AI — FastAPI backend"
+description = "The API of InsightFlow AI: finds what changed in a dataset and links every figure to its query"
 requires-python = ">=3.12"
 readme = "../../README.md"
 
@@ -11,21 +11,21 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "C4", "SIM", "RET", "ASYNC"]
-ignore = ["E501"]  # handled by formatter
+ignore = ["E501", "UP038"]  # E501: handled by formatter. UP038: slower at runtime and since removed from ruff
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI reads these as declarations, not as calls made at import time.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Query", "fastapi.File"]
 
 [tool.ruff.format]
 quote-style = "double"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 filterwarnings = [
   "ignore::DeprecationWarning",
 ]
 
-[tool.mypy]
-python_version = "3.12"
-strict = true
-ignore_missing_imports = true
-plugins = ["pydantic.mypy"]

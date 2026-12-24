@@ -1,67 +1,34 @@
 'use client'
 
-import {
-  Bar,
-  BarChart as RBarChart,
-  CartesianGrid,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
+import { Bar, BarChart as RBarChart, Cell } from 'recharts'
 
-import {
-  EDITORIAL_PALETTE,
-  INK,
-  INK_MUTE,
-  VERMILLION,
-  resolveAxes,
-  rowsToRecords,
-  toNumber,
-  type ChartProps,
-} from './types'
-import { tooltipStyle } from './shared-styles'
+import { DASHES, grid, tooltip, xAxis, yAxis, zeroLine, type DrawProps } from './cartesian'
 
-interface Props extends Omit<ChartProps, 'data'> {
-  /** Allow callers to pass either pre-mapped records OR raw rows */
-  data?: Record<string, unknown>[]
-  rows?: unknown[][]
-  /** If true, colorize each bar from the palette (categorical look) */
-  rainbow?: boolean
-}
-
-export function BarChart({ config, columns, rows, data, height = 280, rainbow = false }: Props) {
-  const records = data ?? rowsToRecords(rows ?? [], columns)
-  const { x, y } = resolveAxes(config, columns)
-
-  // Sanitize y values to numbers — recharts silently drops non-numeric
-  const cleaned = records.map((r) => ({ ...r, [y]: toNumber(r[y]) ?? 0 }))
-
+/** Upright bars, for places that have an order: dates, years, ranges. Names are drawn by name-bars. */
+export default function BarChart({ plan, width, height }: DrawProps) {
+  const touching = plan.form === 'histogram'
   return (
-    <ResponsiveContainer width="100%" height={height}>
-      <RBarChart data={cleaned} margin={{ top: 8, right: 12, left: -8, bottom: 4 }}>
-        <CartesianGrid strokeDasharray="2 4" stroke={INK} strokeOpacity={0.08} vertical={false} />
-        <XAxis
-          dataKey={x}
-          tick={{ fontSize: 10, fontFamily: 'var(--font-plex-mono), monospace', fill: INK_MUTE }}
-          tickLine={false}
-          axisLine={{ stroke: INK, strokeOpacity: 0.3 }}
-          interval="preserveStartEnd"
-        />
-        <YAxis
-          tick={{ fontSize: 10, fontFamily: 'var(--font-plex-mono), monospace', fill: INK_MUTE }}
-          tickLine={false}
-          axisLine={false}
-          width={48}
-        />
-        <Tooltip contentStyle={tooltipStyle} cursor={{ fill: INK, fillOpacity: 0.04 }} />
-        <Bar dataKey={y} radius={[0, 0, 0, 0]}>
-          {cleaned.map((_, i) => (
-            <Cell key={i} fill={rainbow ? EDITORIAL_PALETTE[i % EDITORIAL_PALETTE.length] : VERMILLION} />
+    <RBarChart
+      width={width}
+      height={height}
+      data={plan.data}
+      margin={{ top: 10, right: 8, left: 0, bottom: 0 }}
+      barCategoryGap={touching ? 1 : '20%'}
+      barGap={2}
+    >
+      {grid}
+      {xAxis(plan, true)}
+      {yAxis(plan)}
+      {tooltip(plan, true)}
+      {plan.series.map((s) => (
+        <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.colour} {...(touching ? {} : { maxBarSize: 44 })} isAnimationActive={false}>
+          {/* A period the data covers only in part is an outline, so it does not read as a fall. */}
+          {plan.partial.length > 0 && plan.data.map((r) => (
+            <Cell key={r.x} {...(plan.partial.includes(r.x) ? { fill: s.colour, fillOpacity: 0.12, stroke: s.colour, strokeDasharray: DASHES } : {})} />
           ))}
         </Bar>
-      </RBarChart>
-    </ResponsiveContainer>
+      ))}
+      {zeroLine(plan)}
+    </RBarChart>
   )
 }

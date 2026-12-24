@@ -2,27 +2,30 @@
 
 import Link from 'next/link'
 import { useRouter, usePathname } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  Bell,
+  Check,
   ChevronDown,
   Database,
-  FileText,
+  FileCheck2,
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquareText,
+  Newspaper,
+  Search,
   Settings,
-  Sparkles,
+  Target,
   X,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { useQueryClient } from '@tanstack/react-query'
 
-import { api, getAccessToken, getRefreshToken, setTokens } from '@/lib/api'
+import { getAccessToken, getWorkspaceId, setTokens, setWorkspaceId, signedInAs, signOut } from '@/lib/api'
 import { useCurrentUser } from '@/hooks/use-current-user'
-import { useUnreadInsightsCount } from '@/hooks/use-insights'
-import { useUIStore } from '@/store/use-ui-store'
+import { openWorkspace, useWorkspace } from '@/hooks/use-workspace'
+import { useNewFindings } from '@/hooks/use-insights'
 import { cn } from '@/lib/utils'
-import { InsightsDrawer } from '@/components/insights'
+import { WakingNotice } from '@/components/shared/waking'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,39 +36,107 @@ import {
 } from '@/components/ui/dropdown-menu'
 
 const NAV = [
+  { href: '/dashboard', label: 'Brief', icon: Newspaper },
+  { href: '/ask', label: 'Ask', icon: MessageSquareText },
+  { href: '/investigations', label: 'Investigations', icon: Search },
+  { href: '/documents', label: 'Check a report', icon: FileCheck2 },
+  { href: '/goals', label: 'Goals', icon: Target },
   { href: '/datasets', label: 'Datasets', icon: Database },
   { href: '/dashboards', label: 'Dashboards', icon: LayoutDashboard },
-  { href: '/reports', label: 'Reports', icon: FileText },
-  { href: '/settings', label: 'Settings', icon: Settings },
 ]
 
-const ISSUE_DATE = new Date().toLocaleDateString('en-US', {
-  weekday: 'long',
-  year: 'numeric',
-  month: 'long',
-  day: 'numeric',
-})
+/** `/dashboard` must not light up on `/dashboards`. */
+const isActive = (pathname: string | null, href: string) =>
+  pathname === href || Boolean(pathname?.startsWith(`${href}/`))
+
+const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink'
+
+/** How many findings are new. The words are for people who cannot see where it stands. */
+function NewCount({ count, className }: { count: number; className?: string }) {
+  if (!count) return null
+  return (
+    <span className={cn('grid h-[1.125rem] min-w-[1.125rem] place-items-center bg-vermillion-ink px-1 text-xs font-semibold text-paper-card', className)}>
+      <span aria-hidden>{count > 9 ? '9+' : count}</span>
+      <span className="sr-only">, {newFindings(count)}</span>
+    </span>
+  )
+}
+const newFindings = (count: number) => `${count} new ${count === 1 ? 'finding' : 'findings'}`
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter()
+  const queryClient = useQueryClient()
   const pathname = usePathname()
-  const { user } = useCurrentUser()
-  const { data: unread } = useUnreadInsightsCount()
-  const toggleInsightsDrawer = useUIStore((s) => s.toggleInsightsDrawer)
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const { user, isLoading } = useCurrentUser()
+  const { all: workspaces, current } = useWorkspace()
+  const found = useNewFindings()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
 
-  // Client-side auth gate
+  // The flag cookie let them in, but the session itself is gone from this browser.
   useEffect(() => {
-    if (typeof window !== 'undefined' && !getAccessToken()) {
-      router.replace('/login')
-    }
+    if (getAccessToken()) return
+    setTokens(null, null)
+    router.replace(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`)
   }, [router])
 
-  function logout() {
-    const rt = getRefreshToken()
-    if (rt) api.auth.logout(rt).catch(() => {})
-    setTokens(null, null)
-    toast.success('Signed out')
+  // Another tab can sign out, or sign in as someone else. This one must not keep showing the first
+  // person's data.
+  const shownFor = user?.id
+  useEffect(() => {
+    function check() {
+      if (!getAccessToken()) {
+        queryClient.clear()
+        window.location.assign('/login')
+        return
+      }
+      const now = signedInAs()
+      if (shownFor && now && now !== shownFor) window.location.assign('/dashboard')
+    }
+    function onFocus() {
+      check()
+      // A new tab opens in the workspace of the tab it was opened from.
+      if (getAccessToken()) setWorkspaceId(getWorkspaceId())
+    }
+    window.addEventListener('storage', check)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('storage', check)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [queryClient, shownFor])
+
+  useEffect(() => setMenuOpen(false), [pathname])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setMenuOpen(false)
+      menuButton.current?.focus()
+    }
+    // Tab goes on into the page, which the open menu covers.
+    const onFocusIn = ({ target }: FocusEvent) => {
+      if (!(target instanceof Element) || menuButton.current?.closest('header')?.contains(target)) return
+      if (target.matches(':focus-visible')) setMenuOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('focusin', onFocusIn)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('focusin', onFocusIn)
+    }
+  }, [menuOpen])
+
+  /** Pressed while the Brief is open: the new findings come onto the page. */
+  const freshen = (href: string) => {
+    if (href === '/dashboard' && found) void queryClient.invalidateQueries({ queryKey: ['brief'] })
+  }
+
+  function leave() {
+    signOut()
+    // The next person on this browser must not see cached data.
+    queryClient.clear()
     router.replace('/login')
   }
 
@@ -78,153 +149,167 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative flex min-h-screen flex-col bg-background text-foreground">
-      {/* ─── Editorial masthead ─── */}
-      <header className="sticky top-0 z-30 border-b-2 border-foreground bg-background/95 backdrop-blur">
-        {/* Folio strip */}
-        <div className="border-b border-foreground/15 bg-paper-soft">
-          <div className="container flex h-7 items-center justify-between font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-            <span className="hidden sm:inline">Vol. I · Nº 01 · {ISSUE_DATE}</span>
-            <span className="sm:hidden">{new Date().toLocaleDateString()}</span>
-            <span className="hidden md:inline">A weekly publication for people who ask their data questions</span>
-            <span className="tabular">{user?.email ?? '—'}</span>
-          </div>
-        </div>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-[60] focus:border focus:border-ink focus:bg-paper-card focus:px-4 focus:py-2 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-ink"
+      >
+        Skip to content
+      </a>
 
-        {/* Banner */}
+      <header className="sticky top-0 z-30 border-b-2 border-ink bg-background/95 backdrop-blur">
         <div className="container flex h-16 items-center justify-between gap-6">
-          <Link
-            href="/datasets"
-            className="heading-display flex items-center gap-2 text-3xl tracking-tightest"
-          >
-            <span className="grid h-7 w-7 place-items-center bg-vermillion text-paper-card">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            Insight<span className="italic text-vermillion">Flow</span>
+          <Link href="/dashboard" className={cn('heading-display inline-flex min-h-10 items-center text-2xl sm:text-3xl', FOCUS)}>
+            InsightFlow
           </Link>
 
-          {/* Desktop nav */}
-          <nav className="hidden items-center gap-1 lg:flex">
-            {NAV.map(({ href, label, icon: Icon }) => {
-              const active = pathname?.startsWith(href)
+          <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
+            {NAV.map(({ href, label }) => {
+              const active = isActive(pathname, href)
               return (
                 <Link
                   key={href}
                   href={href}
+                  onClick={() => freshen(href)}
+                  aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'group inline-flex items-center gap-1.5 border-b-2 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors',
-                    active
-                      ? 'border-vermillion text-foreground'
-                      : 'border-transparent text-muted-foreground hover:border-foreground/30 hover:text-foreground',
+                    'inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors',
+                    FOCUS,
+                    active ? 'border-ink text-ink' : 'border-transparent text-ink-mute hover:border-ink/30 hover:text-ink',
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5" />
                   {label}
+                  {href === '/dashboard' && <NewCount count={found} />}
                 </Link>
               )
             })}
           </nav>
 
           <div className="flex items-center gap-2">
-            {/* Insights bell with badge */}
-            <button
-              onClick={toggleInsightsDrawer}
-              className="relative grid h-10 w-10 place-items-center border border-foreground/20 transition-colors hover:border-vermillion hover:text-vermillion"
-              aria-label="Insights"
-            >
-              <Bell className="h-4 w-4" />
-              {unread && unread.count > 0 && (
-                <span className="absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center bg-vermillion px-1 font-mono text-[9px] font-bold text-paper-card">
-                  {unread.count > 9 ? '9+' : unread.count}
-                </span>
-              )}
-            </button>
-
-            {/* User menu (desktop) */}
             <div className="hidden lg:block">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button className="inline-flex items-center gap-2 border border-foreground/20 px-3 py-1.5 transition-colors hover:border-foreground">
-                    <span className="grid h-6 w-6 place-items-center bg-foreground text-[10px] font-bold text-background">
-                      {initials || '?'}
+                  <button
+                    type="button"
+                    aria-label="Account menu"
+                    className={cn('inline-flex h-10 items-center gap-2 border border-ink/30 px-2 transition-colors hover:border-ink xl:px-3', FOCUS)}
+                  >
+                    <span className="grid h-6 w-6 place-items-center bg-ink text-xs font-bold text-paper">{initials || '?'}</span>
+                    <span className="hidden max-w-40 truncate text-sm xl:inline">
+                      {workspaces.length > 1 ? current?.name : user?.name ?? 'You'}
                     </span>
-                    <span className="hidden font-mono text-[10px] uppercase tracking-[0.18em] xl:inline">
-                      {user?.name ?? 'You'}
-                    </span>
-                    <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                    <ChevronDown className="h-3 w-3 text-ink-mute" aria-hidden />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56 rounded-none border-foreground bg-paper-card shadow-[4px_4px_0_#0a0a0a]">
-                  <DropdownMenuLabel className="font-mono text-[10px] uppercase tracking-[0.18em]">
-                    {user?.email ?? 'Account'}
-                  </DropdownMenuLabel>
-                  <DropdownMenuItem asChild>
+                <DropdownMenuContent align="end" className="w-64 rounded-none border-ink bg-paper-card shadow-[4px_4px_0_#0A0A0A]">
+                  <DropdownMenuLabel className="truncate text-sm font-normal text-ink-mute">{user?.email ?? 'Account'}</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {workspaces.length > 1 && (
+                    <>
+                      <DropdownMenuLabel className="text-sm font-normal text-ink-mute">Workspaces</DropdownMenuLabel>
+                      {workspaces.map((w) => (
+                        <DropdownMenuItem key={w.id} className="py-2.5" onClick={() => w.id !== current?.id && openWorkspace(w.id)}>
+                          <Check className={cn('h-4 w-4 shrink-0', w.id !== current?.id && 'invisible')} aria-hidden />
+                          <span className="truncate">{w.name}</span>
+                          {w.id === current?.id && <span className="sr-only">, open now</span>}
+                        </DropdownMenuItem>
+                      ))}
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuItem asChild className="py-2.5">
                     <Link href="/settings">
-                      <Settings className="h-4 w-4" /> Settings
+                      <Settings className="h-4 w-4" aria-hidden /> Settings
                     </Link>
                   </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={logout} className="text-vermillion focus:text-vermillion">
-                    <LogOut className="h-4 w-4" /> Sign out
+                  <DropdownMenuItem onClick={leave} className="py-2.5">
+                    <LogOut className="h-4 w-4" aria-hidden /> Sign out
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
 
-            {/* Mobile menu trigger */}
             <button
-              onClick={() => setMobileOpen((v) => !v)}
-              className="grid h-10 w-10 place-items-center border border-foreground/20 lg:hidden"
-              aria-label="Menu"
+              ref={menuButton}
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              className={cn('relative grid h-10 w-10 place-items-center border border-ink/30 lg:hidden', FOCUS)}
+              aria-label={menuOpen ? 'Close menu' : found ? `Open menu, ${newFindings(found)} in the Brief` : 'Open menu'}
+              aria-expanded={menuOpen}
+              aria-controls="site-menu"
             >
-              {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              {menuOpen ? <X className="h-4 w-4" aria-hidden /> : <Menu className="h-4 w-4" aria-hidden />}
+              {!menuOpen && <NewCount count={found} className="absolute -right-1.5 -top-1.5" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile dropdown */}
-        {mobileOpen && (
-          <nav className="border-t-2 border-foreground bg-paper-card lg:hidden">
+        {menuOpen && (
+          <nav
+            id="site-menu"
+            aria-label="Main"
+            className="max-h-[calc(100dvh-4rem)] overflow-y-auto border-t-2 border-ink bg-paper-card lg:hidden"
+          >
             <div className="container flex flex-col py-2">
-              {NAV.map(({ href, label, icon: Icon }) => {
-                const active = pathname?.startsWith(href)
+              {[...NAV, { href: '/settings', label: 'Settings', icon: Settings }].map(({ href, label, icon: Icon }) => {
+                const active = isActive(pathname, href)
                 return (
                   <Link
                     key={href}
                     href={href}
-                    onClick={() => setMobileOpen(false)}
+                    // The page change closes it too, but not when this page is the one already open.
+                    onClick={() => {
+                      setMenuOpen(false)
+                      freshen(href)
+                    }}
+                    aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'flex items-center gap-3 border-b border-foreground/10 px-1 py-3 font-mono text-[11px] uppercase tracking-[0.2em]',
-                      active ? 'text-vermillion' : 'text-foreground',
+                      'flex items-center gap-3 border-b border-l-4 border-b-ink/10 px-3 py-3',
+                      FOCUS,
+                      active ? 'border-l-ink font-semibold' : 'border-l-transparent',
                     )}
                   >
-                    <Icon className="h-4 w-4" /> {label}
+                    <Icon className="h-4 w-4" aria-hidden />
+                    <span className="flex items-center gap-2">{label}{href === '/dashboard' && <NewCount count={found} />}</span>
                   </Link>
                 )
               })}
-              <button
-                onClick={logout}
-                className="flex items-center gap-3 px-1 py-3 font-mono text-[11px] uppercase tracking-[0.2em] text-vermillion"
-              >
-                <LogOut className="h-4 w-4" /> Sign out
+              {workspaces.length > 1 && (
+                <label className="flex items-center justify-between gap-4 border-b border-ink/10 px-3 py-2">
+                  Workspace
+                  <select
+                    value={current?.id}
+                    onChange={(e) => openWorkspace(e.target.value)}
+                    className={cn('h-10 min-w-0 max-w-[60%] border border-ink/40 bg-paper-card px-2', FOCUS)}
+                  >
+                    {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                  </select>
+                </label>
+              )}
+              <button type="button" onClick={leave} className={cn('flex items-center gap-3 border-l-4 border-l-transparent px-3 py-3 text-left', FOCUS)}>
+                <LogOut className="h-4 w-4" aria-hidden /> Sign out
               </button>
+              {user && <p className="truncate border-t border-ink/10 px-4 pb-1 pt-3 text-sm text-ink-mute">{user.email}</p>}
             </div>
           </nav>
         )}
+
+        {/* Laid over the page, so nothing moves when it appears. */}
+        <div className="absolute inset-x-0 top-full">
+          <WakingNotice pending={isLoading} className="border-b border-ink/20 bg-paper-card px-6 py-2 text-center text-ink" />
+        </div>
       </header>
 
-      {/* ─── Main content area ─── */}
-      <main className="container flex-1 py-10">{children}</main>
+      {/* A full screen tall, so the footer stays out of sight while a page is still loading. */}
+      <main id="main-content" tabIndex={-1} className="container min-h-screen scroll-mt-20 py-8 outline-none md:py-12">
+        {children}
+      </main>
 
-      {/* ─── Footer folio ─── */}
-      <footer className="border-t border-foreground/15 bg-paper-soft py-4">
-        <div className="container flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-          <span>© 2026 InsightFlow · Bootstrap Edition</span>
-          <span>Powered by Gemini 2.5 Flash · Neon · Upstash · Cloudflare R2</span>
+      <footer className="border-t border-ink/15 py-5">
+        <div className="container flex flex-wrap items-center justify-between gap-2 text-sm text-ink-mute">
+          <span>InsightFlow</span>
+          <span>Every figure comes from a query you can read.</span>
         </div>
       </footer>
-
-      {/* Slide-over insights drawer (controlled by useUIStore) */}
-      <InsightsDrawer />
     </div>
   )
 }

@@ -1,0 +1,9 @@
+# What tests and lint need on top of the server. The server image installs requirements.txt only.
+-r requirements.txt
+
+pytest==8.3.4
+pytest-asyncio==0.25.0
+pytest-xdist==3.6.1
+ruff==0.8.4
+aiosqlite==0.20.0          # in-memory test DB, and the local demo
+openpyxl==3.1.5            # writes the Excel files that tests read

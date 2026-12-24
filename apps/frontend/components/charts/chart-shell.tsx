@@ -1,76 +1,36 @@
 'use client'
 
-/**
- * ChartShell — editorial wrapper around every chart.
- *
- * Provides:
- *   - Eyebrow tag + serif title
- *   - Optional caption (mono, ink-mute)
- *   - "No data" graceful state
- *   - 1px ink rule under title
- *
- * Children render the actual visualization.
- */
-import type { ReactNode } from 'react'
-import { cn } from '@/lib/utils'
+import { useState, type ReactNode } from 'react'
 
-interface ChartShellProps {
+import { action } from '@/components/shared/action'
+
+interface Props {
   title?: string
-  eyebrow?: string
-  caption?: string
+  /** What is measured, by what. It stands in for axis titles. */
+  heading: string
+  note?: string | null
+  legend?: ReactNode
+  /** The same rows as a table, for anyone who would rather read them. */
+  table: ReactNode
   children: ReactNode
-  /** Render the no-data view if true */
-  isEmpty?: boolean
-  /** Optional className for the outermost element */
-  className?: string
 }
 
-export function ChartShell({
-  title,
-  eyebrow,
-  caption,
-  children,
-  isEmpty = false,
-  className,
-}: ChartShellProps) {
+/** What every chart has around it. The switch sits above the chart, so it stays put when pressed. */
+export function ChartShell({ title, heading, note, legend, table, children }: Props) {
+  const [asTable, setAsTable] = useState(false)
   return (
-    <figure className={cn('w-full', className)}>
-      {(eyebrow || title) && (
-        <header className="mb-3 flex items-end justify-between gap-4 border-b border-foreground/20 pb-2">
-          <div>
-            {eyebrow && <span className="eyebrow block">{eyebrow}</span>}
-            {title && (
-              <h3
-                className="mt-1 font-serif text-xl font-light leading-tight tracking-tightest"
-                style={{ fontVariationSettings: '"opsz" 144' }}
-              >
-                {title}
-              </h3>
-            )}
-          </div>
-        </header>
-      )}
-
-      <div className="relative">
-        {isEmpty ? <EmptyChart /> : children}
+    <figure className="min-w-0">
+      {title && <p className="mb-1 font-medium">{title}</p>}
+      <div className="flex items-start justify-between gap-4">
+        <figcaption className="pt-1.5 text-sm text-ink-mute">{heading}</figcaption>
+        <button type="button" onClick={() => setAsTable((v) => !v)} className={action('quiet', '-my-1 min-h-10 shrink-0')}>
+          {asTable ? 'Show as chart' : 'Show as table'}
+        </button>
       </div>
-
-      {caption && (
-        <figcaption className="mt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-          {caption}
-        </figcaption>
-      )}
+      <div className="mt-2 space-y-3">
+        {asTable ? table : <>{legend}{children}</>}
+        {note && !asTable && <p className="text-sm text-ink-mute">{note}</p>}
+      </div>
     </figure>
-  )
-}
-
-function EmptyChart() {
-  return (
-    <div className="flex h-48 flex-col items-center justify-center gap-2 border border-dashed border-foreground/20">
-      <div className="font-serif text-3xl italic text-muted-foreground/40">∅</div>
-      <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-        No data returned
-      </p>
-    </div>
   )
 }

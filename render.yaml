@@ -11,17 +11,9 @@ services:
     # Set all secrets in the Render dashboard (Settings → Environment).
     # Values marked `sync: false` must be added manually.
     envVars:
-      # ── Profile ───────────────────────────────────────────────
-      - key: DEPLOYMENT_PROFILE
-        value: bootstrap
-      - key: BILLING_ENABLED
-        value: "false"
-      - key: WORKER_MODE
-        value: in_process
+      # ── How it runs ───────────────────────────────────────────
       - key: SCHEDULER_MODE
         value: github_actions
-      - key: EMBEDDING_PROVIDER
-        value: google
       - key: LLM_DEFAULT_PROVIDER
         value: gemini-flash
       - key: LLM_FAILOVER_PROVIDER
@@ -64,35 +56,38 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         value: ""
-      - key: OPENAI_API_KEY
-        value: ""
 
       # ── Cron ─────────────────────────────────────────────────
       - key: CRON_HMAC_SECRET
         sync: false
 
-      # ── Billing (disabled) ────────────────────────────────────
-      - key: STRIPE_SECRET_KEY
-        value: ""
-      - key: STRIPE_WEBHOOK_SECRET
-        value: ""
-
       # ── Notifications ─────────────────────────────────────────
       - key: RESEND_API_KEY
-        value: ""
+        sync: false   # for password reset links and sending the Brief by email
+      - key: EMAIL_FROM
+        sync: false   # e.g. InsightFlow <brief@your-domain.com>, on a domain verified in Resend
 
       # ── Observability ─────────────────────────────────────────
       - key: SENTRY_DSN
         value: ""
-      - key: POSTHOG_API_KEY
-        value: ""
 
       # ── Misc ──────────────────────────────────────────────────
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-3.1-flash-lite
+      - key: API_PUBLIC_URL
+        sync: false   # this service's own URL, e.g. https://insightflow-backend.onrender.com
+
       - key: MCP_SERVER_NAME
         value: insightflow
       - key: FRONTEND_URL
-        sync: false   # set to your Vercel URL, e.g. https://insightflow-ai.vercel.app
-      - key: DEMO_RATE_LIMIT_PER_HOUR
-        value: "5"
+        sync: false   # the exact address on your Vercel project page; reset links and invites point there
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP   # Render answers through Cloudflare, which writes this itself (see docs/DEPLOYMENT.md)
       - key: WORKSPACE_DAILY_AI_CEILING
         value: "200"
+      - key: APP_DAILY_AI_CEILING
+        value: "1000"
+      - key: AI_CALLS_PER_MINUTE
+        value: "15"

@@ -1,5 +1,0 @@
-export { DashboardCanvas } from './dashboard-canvas'
-export { WidgetSidebar } from './widget-sidebar'
-export { WidgetFrame } from './widget-frame'
-export type { Widget, ChartWidget, KpiWidget, TextWidget, FilterWidget, WidgetSize } from './types'
-export { genId } from './types'
