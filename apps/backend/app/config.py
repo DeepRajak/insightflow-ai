@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # ── Deployment ─────────────────────────────────────────────
     # "production" asks the file storage to encrypt what is saved (AES256). "bootstrap" leaves that to the storage.
     DEPLOYMENT_PROFILE: Literal["production", "bootstrap"] = "bootstrap"
-    # The scheduled jobs are signed requests from GitHub Actions. Any other value switches those routes off.
+    # The scheduled jobs are signed requests from outside, whatever sends them. Any other value switches those routes off.
     SCHEDULER_MODE: Literal["celery_beat", "github_actions"] = "github_actions"
     LLM_DEFAULT_PROVIDER: Literal["claude", "gemini-pro", "gemini-flash"] = "gemini-flash"
     LLM_FAILOVER_PROVIDER: Literal["claude", "gemini-pro", "gemini-flash"] = "gemini-flash"
@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     CLIENT_IP_HEADER: str | None = None
 
     # ── Scheduled jobs ────────────────────────────────────────
-    # Signs the requests from GitHub Actions. The same value goes into the repository's secrets.
+    # Signs the requests that start the scheduled jobs. Whatever sends them needs the same value.
     CRON_HMAC_SECRET: str = "dev-hmac-secret-change-in-prod"
 
     # ── Notifications ─────────────────────────────────────────

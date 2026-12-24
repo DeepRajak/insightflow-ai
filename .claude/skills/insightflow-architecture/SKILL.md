@@ -25,7 +25,7 @@ nobody uses it. 15 AI calls a minute to each model, for everybody together.
 | AI | Gemini over plain HTTP. Claude if `ANTHROPIC_API_KEY` is set and a provider setting says `claude` | Names in `GEMINI_MODEL` and `GEMINI_FALLBACK_MODEL`. Google retires models often, so never write one into code |
 | Redis | Upstash, optional | Keeps used and ended refresh tokens and the count of AI calls for the day. Everything works without it. Rate limits do not use it |
 | Background work | FastAPI `BackgroundTasks`, in the same process | There is no Celery and no worker |
-| Schedule | GitHub Actions sends a signed POST to `/api/internal/cron/*` | Only mounted when `SCHEDULER_MODE=github_actions` |
+| Schedule | None set up now. A scheduler would send a signed POST to `/api/internal/cron/*` | Only mounted when `SCHEDULER_MODE=github_actions` |
 | Sign-in | Own tokens (15 minutes, and 7 days to renew), Google | Google uses a pop-up that returns a code, so the API needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` |
 | Email | Resend | Password resets and deliveries. Without it the site says so |
 
