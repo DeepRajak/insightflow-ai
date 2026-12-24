@@ -6,7 +6,7 @@ What the product is worth today, what was cut and added after looking at every p
 
 **Who did the reviewing.** AI agents did, each on its own: one on how the features fit together, one on the look of
 every screen, one as a recruiter, a shop owner and a data analyst, and several on the code. Their claims were run
-against the code before anything was changed. No outside person has used this version, and it is **not online yet**.
+against the code before anything was changed. No outside person has used this version. It went online after this was written, on 25 December 2026.
 
 ## The verdict
 
@@ -113,7 +113,7 @@ November. The AI had to work out the dates itself. Now code works them out and t
 ## Not checked for real
 
 A PDF on a server that can draw one, a full sign-in with Google, an email, Slack message or webhook that really arrives,
-the schedules on GitHub, and the settings of the live server and database.
+the scheduled checks, and the settings of the live server and database.
 
 ## What to do next, in this order
 

@@ -28,7 +28,7 @@ flowchart TB
   end
   site -->|JSON over HTTPS| routes --> services
   assistant[Claude, Cursor and others] -->|MCP| routes
-  cron[GitHub Actions] -->|signed request| routes
+  cron[Any scheduler, none set up now] -->|signed request| routes
   services --> lanes --> duck
   services --> duck
   services --> pg[(Postgres)]

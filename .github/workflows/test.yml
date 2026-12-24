@@ -60,7 +60,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/frontend/package-lock.json
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt   # the local launcher needs its SQLite driver
         working-directory: apps/backend
       - run: npm ci
         working-directory: apps/frontend

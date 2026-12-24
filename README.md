@@ -7,9 +7,12 @@
 week or month that moved, shows which product or region it sits in, runs checks that could prove it wrong, and
 links each figure to the query behind it.
 
-![The landing page: black columns for each week of sales, the last one marked in red](./docs/images/landing.jpg)
+![The landing page: black columns for each week of sales, the last one marked in red](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/landing.jpg)
 
-<!-- Live site: put the address here once it is deployed. -->
+**[Open the live site](https://insightflowai.vercel.app/)** (the free server can take a minute to wake up), or watch a first visit,
+from the finding to the query behind it:
+
+![A short film: the Brief says revenue fell 12.6%, the investigation opens, its checks, where the change sits, and the SQL behind the first figure](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/demo.gif)
 
 | | |
 |---|---|
@@ -21,27 +24,51 @@ links each figure to the query behind it.
 
 ## What it does
 
-1. **Finds the change.** Each load is compared with the ones before. A move outside the usual range goes on the
-   Brief, the front page, with the query that found it.
-2. **Works out where it sits.** Region, then product, then whatever else the table holds. It says "accounts for",
-   never "caused": the data shows where, not why.
-3. **Tries to prove itself wrong.** Is the period finished? Is data missing? Is it one large order? Is it inside
-   normal movement? Would another analyst, making other reasonable choices, get the same answer?
-4. **Remembers the ending.** Someone writes down what it turned out to be, and the next investigation of the same
-   place shows it.
+The pictures show a made-up shop.
 
-Around that: questions in plain English, a checker for the figures in a report you are about to send, goals with a
-tested forecast range, dashboards, shared links that end after 30 days by default, roles and an activity log, the Brief by email, Slack or
-webhook, and an [MCP](https://modelcontextprotocol.io) server for Claude, Cursor and other clients. It reads CSV, Excel and Parquet files, Postgres,
-MySQL, and web addresses.
+### 1. It finds the change
 
-| An investigation, with a stamp that comes from its checks | The checks that try to overturn it |
+Each load is compared with the ones before. A move outside the usual range goes on the Brief, the front page, with
+the query that found it.
+
+![The Brief: revenue fell 12.6% in the week of 14 December, from 28,897 to 25,268](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/brief.jpg)
+
+### 2. It works out where it sits
+
+Region, then product, then whatever else the table holds. It says "accounts for", never "caused": the data shows
+where, not why.
+
+![The change split by region, then by product inside West, with Trail Pack marked in red](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/where.jpg)
+
+### 3. It tries to prove itself wrong
+
+Is the period finished? Is data missing? Is it one large order? Is it inside normal movement? Would another analyst,
+making other reasonable choices, get the same answer?
+
+![Eight checks and what each one found: seven clean, one it could not tell](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/checks.jpg)
+
+### 4. It shows the receipt
+
+Each figure links to its query and the rows that came back. Anyone can run it again, or change it. Later, someone
+writes down what it turned out to be, and the next investigation of the same place shows it.
+
+![The receipts: the SQL behind the first figure beside its result](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/receipts.jpg)
+
+### Around that
+
+| Check a report before you send it: two figures here are wrong | Ask in plain English |
 |---|---|
-| ![An investigation: revenue fell 12.6% in one week](./docs/images/investigation.jpg) | ![The list of checks and what each one found](./docs/images/checks.jpg) |
-| **A report checked against the data: two figures are wrong** | **A question, its answer and how it was checked** |
-| ![A report with two wrong figures marked](./docs/images/report-check.jpg) | ![An answer in one large figure, with a link to the query](./docs/images/ask.jpg) |
+| ![A report with two wrong figures marked](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/report-check.jpg) | ![An answer in a sentence with a line chart of four regions](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/ask-chart.jpg) |
+| **Goals, with a forecast tested on past months** | **Dashboards you can share by link** |
+| ![Two goals, one behind and one on track](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/goals.jpg) | ![A dashboard with four figures and a weekly line](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/dashboard.jpg) |
 
-The pictures show made-up data.
+It works on a phone too:
+
+![Four phone screens: an investigation, a question, a goal and a dashboard](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/phone.jpg)
+
+There are also roles and an activity log, the Brief by email, Slack or webhook, shared links that end after 30 days by
+default, and an [MCP](https://modelcontextprotocol.io) server for Claude, Cursor and other clients. It reads CSV, Excel
+and Parquet files, Postgres, MySQL, and web addresses.
 
 ---
 
@@ -59,7 +86,7 @@ figures and lets anyone hide a change and watch the engine look for it.
 | Plain-language questions, 8 of them unanswerable (Gemini 3.5 Flash-Lite) | 39 of 40 |
 | Wrong figures caught in short test reports, with 64 of 64 right ones confirmed | 64 of 64 |
 
-![The accuracy page: how often a hidden change was named exactly, by its size](./docs/images/accuracy.jpg)
+![The accuracy page: how often a hidden change was named exactly, by its size](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/accuracy.jpg)
 
 What these do not show: the shops are one kind of made-up table, the tool and the test were built together, and the
 report sentences were also used to fix the checker before it ran again on new shops. Real data will be harder.
@@ -156,7 +183,7 @@ flowchart LR
 | API | FastAPI, SQLAlchemy 2 (async), Pydantic 2, Alembic |
 | Data | DuckDB and Polars on one cleaned Parquet file per dataset; Postgres for everything else |
 | AI | Gemini, behind one small interface, with a daily budget per workspace and a rule-based answer when it is out |
-| Planned hosting | Vercel, Render, Neon, Upstash and S3-compatible storage, all on free plans |
+| Hosting | Vercel, Render, Neon, Upstash and S3-compatible storage, all on free plans |
 
 ```
 apps/
@@ -164,7 +191,7 @@ apps/
   frontend/            the site: app/ (pages), components/, hooks/, lib/, tests/ (a first visit in a browser)
 docs/                  architecture, deployment, design rules, review, roadmap
 .claude/skills/        how to make the common changes here, for people and for Claude Code
-.github/workflows/     tests on every change, and the schedules
+.github/workflows/     tests on every change
 docker-compose.yml     the whole stack on one machine
 render.yaml            settings of the API server
 ```
