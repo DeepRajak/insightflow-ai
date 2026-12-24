@@ -1,7 +1,7 @@
 # Deploying InsightFlow
 
 How to put InsightFlow online on free plans: Render for the API, Vercel for the site, Neon for Postgres, Upstash for Redis,
-Cloudflare R2 for files, and GitHub Actions for the schedule. It takes about 30 minutes once you have the accounts.
+and Cloudflare R2 for files. It takes about 30 minutes once you have the accounts.
 
 ---
 
@@ -189,28 +189,23 @@ not on the list above, letter for letter.
 
 ---
 
-## 4 · Wire up GitHub Actions cron (3 min)
+## 4 · Scheduled checks (optional)
 
-Repo Settings → Secrets and variables → Actions → add:
+Nothing calls the server on a timer now. So the server sleeps when nobody visits, connected sources are not read again
+on their own, and the Brief is not sent by itself. Loading a file, asking and investigating all work without a schedule.
 
+**To keep it awake**, let an uptime service such as UptimeRobot call `/health/live` every 10 minutes. That address
+touches no database. `/health` does, and calling it on a timer would use up Neon's free compute hours.
+
+**To run the checks**, let any scheduler that can run a script send this once an hour with `hourly`, once a day with
+`daily` and once a week with `weekly`. The signature is good for ten minutes and is accepted once.
+
+```bash
+cadence=daily; ts=$(date +%s)
+sig=$(printf '%s:%s' "$cadence" "$ts" | openssl dgst -sha256 -hmac "$CRON_HMAC_SECRET" -hex | awk '{print $NF}')
+curl --fail-with-body -X POST "$API_URL/api/internal/cron/insights/$cadence" \
+  -H "X-Cron-Signature: $sig" -H "X-Cron-Timestamp: $ts" -H "Content-Length: 0"
 ```
-API_URL=https://<your-render-app>.onrender.com
-CRON_HMAC_SECRET=<same value as Render env var>
-```
-
-The workflows in `.github/workflows/` will then auto-fire:
-- `insights-cron.yml`: once an hour. It wakes the server, then asks for the hourly, daily and weekly checks that are due
-- `keepalive.yml`: every 14 minutes calls `/health/live`, so Render does not put the server to sleep
-
-`/health/live` touches no database. `/health` does, and calling that one on a timer would keep Neon awake
-and use up its free compute hours.
-
-Two limits to know: GitHub switches schedules off after 60 days without a commit in a public repository,
-and in a private one every run uses up free minutes. An uptime service such as UptimeRobot calling
-`/health/live` every 10 minutes does the keep-alive better. Check the Actions tab now and then for the other.
-
-Manually trigger once via the Actions tab → `Scheduled checks` → `Run workflow`
-to verify the HMAC signature lines up.
 
 ---
 
@@ -233,7 +228,7 @@ to verify the HMAC signature lines up.
 Use a larger Render server first: more memory allows larger files. To let Claude write the queries, add `ANTHROPIC_API_KEY`
 and set `LLM_DEFAULT_PROVIDER=claude` and `LLM_FAILOVER_PROVIDER=gemini-pro`.
 
-Leave `SCHEDULER_MODE=github_actions`. Any other value switches off the address that the GitHub schedule calls.
+Leave `SCHEDULER_MODE=github_actions`. Any other value switches off the address that a schedule calls.
 
 Keep one server process (`WEB_CONCURRENCY=1`). The list of running loads, the rate limits, the AI
 limit per minute and the clean-up at start-up all live in that one process. A second one would double
@@ -245,8 +240,8 @@ the limits and could mark the first one's running work as failed. To grow, use a
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| First request takes 45s | Render free-tier cold start | Normal — enable keepalive workflow if intolerable |
+| First request takes 45s | Render free-tier cold start | Normal — see section 4 to keep it awake |
 | "The AI is busy" | Gemini's free limit per minute, shared by the whole site | Wait a minute. A paid key lifts it |
 | "The server restarted while this was running" | Render restarted or ran out of memory | Press **Try again**. If it repeats, the file is too big for 512 MB: lower `MAX_UPLOAD_MB` or use a larger server |
 | "PDFs cannot be made on this server yet." | WeasyPrint's system libraries are missing | Check `apps/backend/Dockerfile` has `libpango-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 libffi-dev` |
-| No new findings on the Brief | The daily check has not run yet | Manually trigger via GitHub Actions → Scheduled checks → Run |
+| No new findings on the Brief | The daily check has not run yet | Nothing runs it on a timer: see section 4 |

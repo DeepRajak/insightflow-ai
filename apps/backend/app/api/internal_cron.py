@@ -1,4 +1,4 @@
-"""The scheduled jobs. GitHub Actions starts them with a signed request."""
+"""The scheduled jobs. A scheduler outside starts them with a signed request."""
 from __future__ import annotations
 
 import hashlib
