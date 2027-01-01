@@ -1,103 +1,135 @@
 {
-  "measured_on": "2026-12-24",
+  "measured_on": "2027-01-01",
   "engine": {
-    "measured_on": "2026-12-24",
+    "measured_on": "2027-01-01",
     "all": {
       "tried": 864,
-      "found": 440,
-      "partly": 61,
-      "doubted": 68,
-      "missed": 281,
-      "wrong": 14
+      "found": 608,
+      "partly": 18,
+      "doubted": 0,
+      "missed": 211,
+      "wrong": 27
     },
     "by_weight": [
       {
         "from": 0,
         "to": 0.02,
         "tried": 264,
-        "found": 35,
-        "partly": 6,
-        "doubted": 33,
-        "missed": 185,
-        "wrong": 5
+        "found": 151,
+        "partly": 1,
+        "doubted": 0,
+        "missed": 103,
+        "wrong": 9
       },
       {
         "from": 0.02,
         "to": 0.05,
         "tried": 234,
-        "found": 93,
-        "partly": 20,
-        "doubted": 31,
-        "missed": 84,
-        "wrong": 6
+        "found": 123,
+        "partly": 7,
+        "doubted": 0,
+        "missed": 87,
+        "wrong": 17
       },
       {
         "from": 0.05,
         "to": 0.1,
         "tried": 198,
         "found": 171,
-        "partly": 10,
-        "doubted": 4,
-        "missed": 11,
-        "wrong": 2
+        "partly": 5,
+        "doubted": 0,
+        "missed": 21,
+        "wrong": 1
       },
       {
         "from": 0.1,
         "to": 0.2,
         "tried": 102,
-        "found": 84,
-        "partly": 16,
+        "found": 97,
+        "partly": 5,
         "doubted": 0,
-        "missed": 1,
-        "wrong": 1
+        "missed": 0,
+        "wrong": 0
       },
       {
         "from": 0.2,
         "to": 1,
         "tried": 66,
-        "found": 57,
-        "partly": 9,
+        "found": 66,
+        "partly": 0,
         "doubted": 0,
         "missed": 0,
         "wrong": 0
       }
     ],
+    "big_range": [
+      0.879,
+      0.937
+    ],
+    "sorting": {
+      "tried": 864,
+      "found": 465,
+      "big_tried": 366,
+      "big_found": 259
+    },
     "quiet": {
       "tried": 480,
-      "false_alarm": 24
+      "false_alarm": 11
     },
     "quiet_by_noise": [
       {
         "noise": 0.08,
         "tried": 160,
-        "false_alarm": 6
+        "false_alarm": 2
       },
       {
         "noise": 0.14,
         "tried": 160,
-        "false_alarm": 10
+        "false_alarm": 9
       },
       {
         "noise": 0.25,
         "tried": 160,
-        "false_alarm": 8
+        "false_alarm": 0
+      }
+    ],
+    "quiet_by_shape": [
+      {
+        "shape": "growing",
+        "tried": 60,
+        "false_alarm": 0
+      },
+      {
+        "shape": "waves",
+        "tried": 60,
+        "false_alarm": 0
+      },
+      {
+        "shape": "huge orders",
+        "tried": 60,
+        "false_alarm": 4
+      },
+      {
+        "shape": "drifting",
+        "tried": 60,
+        "false_alarm": 1
       }
     ]
   },
   "by_stamp": [
     {
       "stamp": "solid",
-      "exact": 411,
-      "partly": 60,
-      "wrong_place": 14,
-      "false_alarm": 24
+      "exact": 608,
+      "partly": 18,
+      "wrong_place": 9,
+      "false_alarm": 10
     },
     {
       "stamp": "caution",
-      "exact": 29,
-      "partly": 1,
-      "wrong_place": 0,
-      "false_alarm": 0
+      "exact": 0,
+      "partly": 0,
+      "wrong_place": 18,
+      "false_alarm": 6
     }
   ],
   "questions": {

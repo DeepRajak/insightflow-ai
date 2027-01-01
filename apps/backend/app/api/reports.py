@@ -8,6 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy import Select, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.common import after_answer
 from app.database.session import get_db
 from app.dependencies import get_current_user, get_current_workspace, get_workspace_to_ask
 from app.middleware.rate_limit import limiter
@@ -93,7 +94,7 @@ async def create_report(
     db.add(report)
     audit.record(db, workspace.id, user, "report.created", name)
     await db.commit()
-    bg.add_task(report_worker.generate_pdf_report_impl, str(report.id))
+    after_answer(bg, db, report_worker.generate_pdf_report_impl, str(report.id))
     return await _read(db, report.id, workspace)
 
 

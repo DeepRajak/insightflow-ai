@@ -12,8 +12,17 @@ const PARTS = [
   { key: 'partly', label: 'Partly right', fill: 'bg-ink-mute' },
   { key: 'doubted', label: 'Right place, called possible noise', fill: 'bg-[#A89F8C]' },
   { key: 'missed', label: 'Said nothing stood out', fill: 'border border-ink/50 bg-paper-card' },
-  { key: 'wrong', label: 'Confidently wrong', fill: 'bg-vermillion' },
+  { key: 'wrong', label: 'Blamed something else', fill: 'bg-vermillion' },
 ] as const
+/** One that never happened would only be a colour to learn for nothing. */
+const SHOWN = PARTS.filter((p) => results.engine.by_weight.some((b) => b[p.key] > 0))
+
+const SHAPE = {
+  growing: 'Sales double over the half year',
+  waves: 'Sales rise and fall every 13 weeks',
+  drifting: 'One product slowly goes out of fashion',
+  'huge orders': 'A few orders are worth fifty others',
+}
 
 interface Stamped {
   stamp: 'solid' | 'caution'
@@ -42,10 +51,10 @@ export function Results() {
     <div className="space-y-16 md:space-y-24">
       <Block
         title={`It named ${big.found} of ${big.tried} changes worth 5% of sales or more`}
-        text={`If a shop sells 1,000 a week, 5% is a change of 50. That limit is a choice, and below it the score is lower: ${small.map((b) => `${b.found} of ${b.tried} ${b.from ? `between ${pct(b.from)} and ${pct(b.to)}` : `under ${pct(b.to)}`}`).join(', and ')}. In all, ${engine.all.tried} made-up shops each had one change hidden in a region, a product or both. It came in six sizes: sales cut by 20, 40, 60 or 80%, or raised by 40 or 80%.`}
+        text={`If a shop sells 1,000 a week, 5% is a change of 50. That limit is a choice, and below it the score is lower: ${small.map((b) => `${b.found} of ${b.tried} ${b.from ? `between ${pct(b.from)} and ${pct(b.to)}` : `under ${pct(b.to)}`}`).join(', and ')}. In all, ${engine.all.tried} made-up shops each had one change hidden in a region, a product or both. It came in six sizes: sales cut by 20, 40, 60 or 80%, or raised by 40 or 80%. With this many shops, the true share for the big ones is likely between ${pct(engine.big_range[0])} and ${pct(engine.big_range[1])}.`}
       >
         <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-          {PARTS.map((p) => (
+          {SHOWN.map((p) => (
             <li key={p.key} className="flex items-center gap-2"><span aria-hidden className={cn('h-3.5 w-3.5', p.fill)} />{p.label}</li>
           ))}
         </ul>
@@ -57,7 +66,7 @@ export function Results() {
                 <p className="tabular text-ink-mute">{b.found} of {b.tried} named exactly</p>
               </div>
               <Reveal variant="wipe" duration={0.9} className="mt-2"><Bar row={b} /></Reveal>
-              <p className="tabular mt-2 text-sm text-ink-mute">{theRest(b)}</p>
+              {b.found < b.tried && <p className="tabular mt-2 text-sm text-ink-mute">{theRest(b)}</p>}
             </div>
           ))}
         </div>
@@ -68,7 +77,7 @@ export function Results() {
               <thead>
                 <tr className="border-b border-ink text-left text-ink-mute">
                   <th scope="col" className="py-2 pr-4 font-medium">Size of the change</th>
-                  {PARTS.map((p) => <th key={p.key} scope="col" className="py-2 pr-4 font-medium">{p.label}</th>)}
+                  {SHOWN.map((p) => <th key={p.key} scope="col" className="py-2 pr-4 font-medium">{p.label}</th>)}
                   <th scope="col" className="py-2 font-medium">Shops</th>
                 </tr>
               </thead>
@@ -76,7 +85,7 @@ export function Results() {
                 {engine.by_weight.map((b) => (
                   <tr key={b.from} className="border-b border-ink/10">
                     <th scope="row" className="py-2 pr-4 text-left font-normal">{range(b.from, b.to)}</th>
-                    {PARTS.map((p) => <td key={p.key} className="py-2 pr-4">{b[p.key]}</td>)}
+                    {SHOWN.map((p) => <td key={p.key} className="py-2 pr-4">{b[p.key]}</td>)}
                     <td className="py-2">{b.tried}</td>
                   </tr>
                 ))}
@@ -84,6 +93,16 @@ export function Results() {
             </table>
           </div>
         </details>
+      </Block>
+
+      <Block
+        title={`Sorting the same sales by size of change got ${engine.sorting.found} of ${engine.sorting.tried}`}
+        text={`That is what a report does when it lists the biggest movers, in money or in percent, whichever did better. InsightFlow named ${engine.all.found} of the same ${engine.all.tried}. It holds each place against its own history, so a small one that collapsed is not buried under a large one that always wobbles.`}
+      >
+        <dl className="grid gap-px border border-ink bg-ink sm:grid-cols-2">
+          <Cell value={`${engine.sorting.big_found} of ${engine.sorting.big_tried}`} text="changes worth 5% or more, by sorting" />
+          <Cell value={`${big.found} of ${big.tried}`} text="the same changes, by InsightFlow" />
+        </dl>
       </Block>
 
       <Block
@@ -97,6 +116,18 @@ export function Results() {
             ))}
           </div>
         </Reveal>
+        <p className="mt-9 max-w-2xl leading-relaxed">
+          Those shops have steady sales. Real ones do not, so {engine.quiet_by_shape.reduce((n, s) => n + s.tried, 0)} more were
+          made harder to read, with nothing hidden in them either.
+        </p>
+        <ul className="mt-4 border-t border-ink">
+          {engine.quiet_by_shape.map((s) => (
+            <li key={s.shape} className="flex flex-wrap items-baseline justify-between gap-x-6 border-b border-ink/20 py-3.5">
+              <span className="text-lg">{SHAPE[s.shape as keyof typeof SHAPE]}</span>
+              <span className="tabular text-ink-mute">{s.false_alarm} false {s.false_alarm === 1 ? 'alarm' : 'alarms'} in {s.tried}</span>
+            </li>
+          ))}
+        </ul>
       </Block>
 
       {STAMPS && <Stamps rows={STAMPS} />}
@@ -203,7 +234,7 @@ function theRest(row: Outcomes) {
     [row.missed, 'said nothing stood out'],
     [row.doubted, 'called it possible noise'],
     [row.partly, 'partly right'],
-    [row.wrong, 'confidently wrong'],
+    [row.wrong, 'blamed something else'],
   ] as const
   return `The rest: ${said.filter(([n]) => n).map(([n, what]) => `${n} ${what}`).join(', ')}.`
 }

@@ -1,6 +1,5 @@
 """Check the figures in a document against a dataset."""
 
-import asyncio
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -10,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.common import ready_dataset
+from app.api.common import after_answer, ready_dataset
 from app.database.session import get_db
 from app.dependencies import get_current_user, get_current_workspace, get_workspace_to_ask
 from app.middleware.rate_limit import limiter
@@ -69,7 +68,7 @@ async def _start(
     audit.record(db, workspace.id, user, "document.checked", title, dataset=ds.name, thing=row)
     await db.commit()
     await db.refresh(row)
-    bg.add_task(service.run_impl, str(row.id))
+    after_answer(bg, db, service.run_impl, str(row.id))
     return {
         "id": row.id, "dataset_id": row.dataset_id, "title": row.title, "status": row.status, "counts": None,
         "created_at": row.created_at, "completed_at": None, "started_by": user.name,
@@ -101,14 +100,14 @@ async def check_file(
     workspace: Workspace = Depends(get_workspace_to_ask),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
+    await ready_dataset(db, dataset_id, workspace)  # first: reading a file is work, and not for a stranger's dataset
+    await db.commit()  # lets go of the connection: the file may have to wait for its turn
     body = await file.read(reader.MAX_BYTES + 1)
     name = file.filename or "Document"
     try:
-        text = await asyncio.wait_for(asyncio.to_thread(reader.read, name, body), timeout=30)
+        text = await reader.read_in_turn(name, body)
     except reader.CannotRead as exc:
         raise HTTPException(422, str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(422, "This file took too long to read. Paste the text instead.") from exc
     if len(text) > reader.MAX_CHARS:
         raise HTTPException(422, f"This has {len(text):,} characters and the limit is {reader.MAX_CHARS:,}. Paste the part you want checked.")
     return await _start(db, bg, user, workspace, dataset_id, text, name)

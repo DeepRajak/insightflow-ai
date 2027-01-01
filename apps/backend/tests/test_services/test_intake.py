@@ -727,12 +727,19 @@ def lookups(monkeypatch):
 
 @pytest.mark.parametrize("address", [
     "127.0.0.1", "10.1.2.3", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "fd00::1",
-    "::ffff:10.0.0.1", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1",
+    "::ffff:10.0.0.1", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "fec0::1", "feff::1", "::10.0.0.1", "::127.0.0.1",
+    "::93.184.216.34", "::ffff:0:10.0.0.1",
 ])
 async def test_private_addresses_are_refused(lookups, address):
     lookups.append(["93.184.216.34", address])  # one public answer does not excuse the other
     with pytest.raises(net.BlockedHost, match="private address"):
         await net.public_addresses("example.com")
+
+
+async def test_public_addresses_of_every_kind_are_allowed(lookups):
+    public = ["93.184.216.34", "2606:2800:220:1::1", "::ffff:93.184.216.34", "64:ff9b::5db8:d822"]
+    lookups.append(public)
+    assert await net.public_addresses("example.com") == public
 
 
 async def test_a_name_that_changes_after_the_check_is_caught(lookups):
@@ -837,6 +844,56 @@ def test_a_server_that_never_stops_sending_is_hung_up_on(server):
     with pytest.raises(TooLarge, match="more than 1 MB at once"):
         talk(server(flood), 10, most=1_000_000)
     assert sent < 20_000_000
+
+
+def test_a_silence_ends_it_long_before_the_time_is_up(server, monkeypatch):
+    monkeypatch.setattr(guard, "_QUIET_SECONDS", 0.3)
+    started = clock.monotonic()
+    with pytest.raises(SourceError, match="took too long to answer"):
+        talk(server(lambda caller: caller.sendall(b"a little")), 60)
+    assert clock.monotonic() - started < 5
+
+
+def test_a_server_may_take_as_long_as_a_statement_may(monkeypatch):
+    """A database says nothing while it sorts. Hanging up before that would end loads that work."""
+    assert guard.STATEMENT_SECONDS < guard._QUIET_SECONDS < guard.LOAD_SECONDS
+
+
+@pytest.mark.parametrize("batches, fits", [(30, True), (1, False)])
+def test_a_long_table_passes_and_one_long_row_does_not(server, batches, fits):
+    """MySQL sends a whole table as one answer. What counts is how much of it the driver holds at once."""
+    size, go_on = 3_000_000 // batches, threading.Semaphore(1)
+
+    def table(caller):
+        caller.recv(100)
+        for _ in range(batches):
+            go_on.acquire(timeout=5)
+            caller.sendall(bytes(size))
+
+    def fetchmany(n):
+        left = size
+        while left:
+            piece = near.recv(left)
+            if not piece:
+                raise ConnectionError("the connection was closed in the middle of an answer")
+            left -= len(piece)
+        return [("a row",)]
+
+    def load():
+        nonlocal near
+        with guard.line_to(server(table), [], 1, 10, 1_000_000) as line:
+            near = socket.create_connection(("127.0.0.1", line.port))
+            near.sendall(b"rows")
+            cursor = mysql._Cursor(SimpleNamespace(fetchmany=fetchmany, description=["a"]), line)
+            assert cursor.description == ["a"]
+            for _ in range(batches):
+                cursor.fetchmany(1)
+                go_on.release()
+
+    near = None
+    with contextlib.nullcontext() if fits else pytest.raises(TooLarge, match="more than 1 MB at once"):
+        load()
+    near.close()
 
 
 def test_a_server_that_is_not_there_is_reported():
@@ -1080,6 +1137,19 @@ async def test_mysql_asks_once_for_the_newest_rows(driver, dialled):
     assert by == "order_date" and df.shape == (250, 5) and driver.conn.most <= 250
 
 
+async def test_mysql_has_a_ceiling_for_what_it_sends_at_once(driver, monkeypatch):
+    driver.conn = Connection({"SHOW COLUMNS": ([], []), "SELECT *": (COLUMNS, ORDERS)})
+    ceilings, line = [], guard.Line
+
+    def watched(hosts, port, seconds, most):
+        ceilings.append(most)
+        return line(hosts, port, seconds, most)
+
+    monkeypatch.setattr(guard, "Line", watched)
+    await mysql.load_table(DB, "orders")
+    assert ceilings == [mysql._MOST_AT_ONCE]
+
+
 async def test_mysql_falls_back_and_explains_itself(driver, lookups):
     driver.conn = Connection({
         "SHOW COLUMNS": ([], [("order_date", "date")]), "ORDER BY": ([], DriverError(3024)), "SELECT *": (COLUMNS, ORDERS),
@@ -1101,6 +1171,22 @@ def test_wide_rows_come_in_smaller_batches_and_stop_at_the_limit():
     with pytest.raises(TooLarge, match="Connect a view"):
         fetch(cursor, ["id", "note"], 100_000)
     assert cursor.most <= 40 and len(cursor.rows) > 1200
+
+
+def test_the_first_row_comes_alone_and_batches_grow_slowly():
+    class Asked(Cursor):
+        sizes = []
+
+        def fetchmany(self, size):
+            self.sizes.append(size)
+            return super().fetchmany(size)
+
+    rows = [(None, None)] * 30 + [(i, "x" * 100_000) for i in range(60)]  # nothing in the first ones says what comes
+    fetch(Asked({"q": (["id", "note"], rows)}).execute("q"), ["id", "note"], 100_000)
+    assert Asked.sizes[:3] == [1, 10, 100] and max(Asked.sizes[3:]) <= 60
+    Asked.sizes = []
+    assert len(fetch(Asked({"q": (["id"], [(1,)] * 12_000)}).execute("q"), ["id"], 100_000)) == 12_000
+    assert Asked.sizes[:5] == [1, 10, 100, 1000, 5000]
 
 
 def test_columns_that_change_type_between_batches_keep_their_values():

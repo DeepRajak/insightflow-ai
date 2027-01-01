@@ -73,7 +73,7 @@ function Invite({ token }: { token: string }) {
           </div>
         </>
       ) : user.email.toLowerCase() !== email.toLowerCase() ? (
-        <WrongPerson signedInAs={user.email} invited={email} next={next} />
+        <WrongPerson signedInAs={me.isGuest ? null : user.email} invited={email} next={next} />
       ) : (
         <Accept token={token} />
       )}
@@ -98,7 +98,7 @@ function Accept({ token }: { token: string }) {
   )
 }
 
-function WrongPerson({ signedInAs, invited, next }: { signedInAs: string; invited: string; next: string }) {
+function WrongPerson({ signedInAs, invited, next }: { /** Null in a demo, which has no address. */ signedInAs: string | null; invited: string; next: string }) {
   const qc = useQueryClient()
   function leaveFor(page: '/login' | '/register') {
     signOut()
@@ -109,15 +109,17 @@ function WrongPerson({ signedInAs, invited, next }: { signedInAs: string; invite
   return (
     <>
       <p className="mt-5 break-words border-l-2 border-ink pl-4 leading-relaxed">
-        You are signed in as {signedInAs}. This invite is for {invited}, so it only works with that address.
+        {signedInAs ? `You are signed in as ${signedInAs}.` : 'You are in the demo.'} This invite is for {invited}, so it only works with that address.
       </p>
       <div className="mt-7 flex flex-wrap items-center gap-3">
         <button type="button" onClick={() => leaveFor('/login')} className={action('primary')}>Sign in with the other address</button>
         <button type="button" onClick={() => leaveFor('/register')} className={action('secondary')}>Create an account for it</button>
       </div>
       <p className="mt-5 text-sm leading-relaxed text-ink-mute">
-        Both sign you out here first. If you would rather join as {signedInAs}, ask for an invite to that address.{' '}
-        <Link href="/dashboard" className="link hover:text-ink">Stay signed in</Link>
+        {signedInAs
+          ? `Both sign you out here first. If you would rather join as ${signedInAs}, ask for an invite to that address.`
+          : 'Both leave the demo, and you cannot get back into it.'}{' '}
+        <Link href="/dashboard" className="link hover:text-ink">{signedInAs ? 'Stay signed in' : 'Stay in the demo'}</Link>
       </p>
     </>
   )

@@ -11,7 +11,7 @@
     python scripts/measure_accuracy.py publish engine   # only that part, the others stay as they are
 
 The day and the seeds are fixed, so the engine part gives the same result every time.
-These seeds were never used while tuning the engine. The AI parts can vary a little, and
+The engine was tuned on other seeds, and run on these only once it was finished. The AI parts can vary a little, and
 without an AI key `all` leaves them as they are.
 """
 from __future__ import annotations
@@ -19,12 +19,13 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import math
 import random
 import re
 import sys
 import uuid
 from collections import Counter
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,8 @@ import run_local  # noqa: E402  sets the environment so no cloud service is touc
 # isort: split
 
 import httpx  # noqa: E402
+import numpy as np  # noqa: E402
+import polars as pl  # noqa: E402
 
 from app.config import settings  # noqa: E402
 from app.models import Dataset, Metric  # noqa: E402
@@ -53,10 +56,15 @@ from app.services.sample_data import PRODUCTS, REGIONS, Change  # noqa: E402
 TODAY = date(2026, 12, 23)
 OUT = run_local.DATA / "accuracy"
 PAGE = run_local.BACKEND.parent / "frontend" / "lib" / "accuracy.json"
-FIRST_SEED = 700_000
+FIRST_SEED = 700_000  # of the parts that ask an AI
+ENGINE_SEED = 810_000  # new since the engine was rebuilt, and looked at once
 NOISE = (0.08, 0.14, 0.25)
 SIZES = (-80, -60, -40, -20, 40, 80)
+PLACES = [*itertools.product(REGIONS, PRODUCTS), *[(r, None) for r in REGIONS], *[(None, p) for p in PRODUCTS]]
 QUIET_SHOPS = 480
+BIG = 0.05  # of the shop's sales
+SHAPES = ("growing", "waves", "huge orders", "drifting")  # quiet shops that are harder to read
+SHAPED_SHOPS = 60  # of each
 
 
 def save(name: str, value: Any) -> None:
@@ -75,27 +83,62 @@ def load(name: str) -> Any:
 # ── Hidden changes ────────────────────────────────────────────────────
 
 
-def trials() -> list[tuple[Change | None, float]]:
-    places = [*itertools.product(REGIONS, PRODUCTS), *[(r, None) for r in REGIONS], *[(None, p) for p in PRODUCTS]]
+def reshape(df: pl.DataFrame, shape: str, seed: int) -> pl.DataFrame:
+    """Give a quiet shop another history. Nothing special happens in its last week."""
+    week = (pl.col("order_date").dt.epoch("d") - df["order_date"].dt.epoch("d").min()) / 7
+    last = week.max()
+    if shape == "huge orders":  # most are small, and a few are worth fifty of them
+        rng = random.Random(seed)
+        size = pl.Series([min(rng.paretovariate(1.6), 80.0) for _ in range(len(df))])
+        return df.with_columns(revenue=(pl.col("revenue") * size).round(2))
+    keep = {
+        "growing": 0.5 + 0.5 * week / last,
+        "waves": 0.75 + 0.25 * (2 * math.pi * (week + seed % 13) / 13).sin(),
+        # One product slowly goes out of fashion.
+        "drifting": pl.when(pl.col("product") == list(PRODUCTS)[seed % len(PRODUCTS)]).then(1 - 0.6 * week / last).otherwise(1.0),
+    }[shape]
+    chance = pl.Series(np.random.default_rng(seed).random(len(df)))
+    return df.filter(chance < keep)
+
+
+def biggest_move(df: pl.DataFrame) -> dict[str, tuple[str | None, str | None]]:
+    """What a sorted report gives: the region, product or square that moved most on the week before."""
+    monday = TODAY - timedelta(days=TODAY.weekday())
+    now, then = (df.filter(pl.col("order_date").is_between(monday - timedelta(w * 7), monday - timedelta(w * 7 - 6))) for w in (1, 2))
+    moves = []
+    for region, product in PLACES:
+        here = pl.lit(True)
+        for column, value in (("region", region), ("product", product)):
+            here &= (pl.col(column) == value) if value else pl.lit(True)
+        a, b = (float(w.filter(here)["revenue"].sum()) for w in (then, now))
+        moves.append(((region, product), abs(b - a), abs(b - a) / max(a, 1)))
+    return {"money": max(moves, key=lambda m: m[1])[0], "percent": max(moves, key=lambda m: m[2])[0]}
+
+
+def trials() -> list[tuple[Change | None, float, str | None]]:
     hidden = [
-        (Change(region, product, 1 + size / 100), noise)
-        for (region, product), size, noise, _ in itertools.product(places, SIZES, NOISE, range(2))
+        (Change(region, product, 1 + size / 100), noise, None)
+        for (region, product), size, noise, _ in itertools.product(PLACES, SIZES, NOISE, range(2))
     ]
-    return [*hidden, *[(None, NOISE[i % 3]) for i in range(QUIET_SHOPS)]]
+    quiet = [(None, NOISE[i % 3], None) for i in range(QUIET_SHOPS)]
+    return [*hidden, *quiet, *[(None, 0.14, shape) for shape in SHAPES for _ in range(SHAPED_SHOPS)]]
 
 
 async def engine(part: int, parts: int = 2) -> None:
     rows = []
-    for i, (change, noise) in enumerate(trials()):
+    for i, (change, noise, shape) in enumerate(trials()):
         if i % parts != part:
             continue
-        result = await planted.investigate(TODAY, change, seed=FIRST_SEED + i, noise=noise)
+        seed = ENGINE_SEED + i
+        df = sample_data.build(TODAY, change=change, seed=seed, noise=noise)
+        result = await planted.look_into(reshape(df, shape, seed) if shape else df)
         rows.append({
             "shop": i, "warned": [c["id"] for c in result["checks"] if c["status"] == "warn"],
             "region": change and change.region, "product": change and change.product,
             "change_pct": round((change.times - 1) * 100) if change else 0, "noise": noise,
             "weight": planted.weight(change) if change else 0, "outcome": planted.outcome(result, change),
-            "verdict": result["verdict"],
+            "verdict": result["verdict"], "shape": shape,
+            "sorting": change and {by: place == (change.region, change.product) for by, place in biggest_move(df).items()},
         })
     save(f"engine_{part}_of_{parts}", rows)
     print(Counter(r["outcome"] for r in rows))
@@ -382,9 +425,18 @@ STAMPS = ("solid", "caution")  # the grades that make a claim
 PARTS = ("engine", "questions", "documents")
 
 
+def likely(right: int, tried: int) -> list[float]:
+    """The range that the true share is in, 19 times out of 20 (Wilson)."""
+    z, p = 1.96, right / tried
+    middle, half = p + z * z / (2 * tried), z * math.sqrt(p * (1 - p) / tried + z * z / (4 * tried * tried))
+    return [round((middle + way * half) / (1 + z * z / tried), 3) for way in (-1, 1)]
+
+
 def engine_page() -> dict[str, Any]:
     rows, day = engine_results()
-    hidden, quiet = [r for r in rows if r["change_pct"]], [r for r in rows if not r["change_pct"]]
+    hidden = [r for r in rows if r["change_pct"]]
+    quiet = [r for r in rows if not r["change_pct"] and not r["shape"]]
+    big = [r for r in hidden if r["weight"] >= BIG]
 
     def tally(some: list[dict[str, Any]]) -> dict[str, int]:
         c = Counter(r["outcome"] for r in some)
@@ -395,7 +447,10 @@ def engine_page() -> dict[str, Any]:
         return {"stamp": stamp, "exact": c["found"], "partly": c["partly"], "wrong_place": c["wrong"],
                 "false_alarm": c["false_alarm"]}
 
-    edges = (0, 0.02, 0.05, 0.1, 0.2, 1)
+    def alarms(some: list[dict[str, Any]]) -> dict[str, int]:
+        return {"tried": len(some), "false_alarm": sum(r["outcome"] == "false_alarm" for r in some)}
+
+    edges = (0, 0.02, BIG, 0.1, 0.2, 1)
     return {
         "engine": {
             "measured_on": day,
@@ -404,11 +459,15 @@ def engine_page() -> dict[str, Any]:
                 {"from": lo, "to": hi, **tally([r for r in hidden if lo <= r["weight"] < hi])}
                 for lo, hi in itertools.pairwise(edges)
             ],
-            "quiet": {"tried": len(quiet), "false_alarm": sum(r["outcome"] == "false_alarm" for r in quiet)},
-            "quiet_by_noise": [
-                {"noise": n, "tried": len(q := [r for r in quiet if r["noise"] == n]),
-                 "false_alarm": sum(r["outcome"] == "false_alarm" for r in q)} for n in NOISE
-            ],
+            "big_range": likely(sum(r["outcome"] == "found" for r in big), len(big)),
+            # The best that sorting by size of change did on the same shops, by money or by percent.
+            "sorting": {
+                "tried": len(hidden), "found": max(sum(r["sorting"][by] for r in hidden) for by in ("money", "percent")),
+                "big_tried": len(big), "big_found": max(sum(r["sorting"][by] for r in big) for by in ("money", "percent")),
+            },
+            "quiet": alarms(quiet),
+            "quiet_by_noise": [{"noise": n, **alarms([r for r in quiet if r["noise"] == n])} for n in NOISE],
+            "quiet_by_shape": [{"shape": s, **alarms([r for r in rows if r["shape"] == s])} for s in SHAPES],
         },
         "by_stamp": [under(stamp) for stamp in STAMPS],
     }

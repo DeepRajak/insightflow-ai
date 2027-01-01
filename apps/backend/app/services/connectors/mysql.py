@@ -20,7 +20,7 @@ from app.utils.net import public_addresses
 
 logger = logging.getLogger(__name__)
 
-STATEMENT_SECONDS = 60
+_MOST_AT_ONCE = 32_000_000  # one row can hold a gigabyte, and the driver takes in all of it
 _MOST_TABLES = 5_000  # a server decides how many it sends
 _TIMED_OUT = (3024, 1969)  # MySQL, MariaDB
 _REASONS = {
@@ -39,6 +39,24 @@ def _driver() -> Any:
     return mysql.connector
 
 
+class _Cursor:
+    """The driver's own, which also tells the line when rows were handed over.
+
+    A whole table is one answer here, so without that the line would count all of it as held in memory.
+    """
+
+    def __init__(self, cursor: Any, line: guard.Line) -> None:
+        self._cursor, self._line = cursor, line
+
+    def fetchmany(self, size: int) -> Any:
+        rows = self._cursor.fetchmany(size)
+        self._line.rows_taken()
+        return rows
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._cursor, name)
+
+
 @contextlib.contextmanager
 def _cursor(
     cfg: dict[str, Any], addresses: list[str], table: str = "", seconds: float = guard.LOAD_SECONDS
@@ -49,7 +67,7 @@ def _cursor(
     and neither sends nor needs the name of the server.
     """
     driver = _driver()
-    with guard.line_to(cfg, addresses, 3306, seconds) as line:
+    with guard.line_to(cfg, addresses, 3306, seconds, _MOST_AT_ONCE) as line:
         conn = None
         try:
             conn = driver.connect(
@@ -57,7 +75,7 @@ def _cursor(
                 user=cfg["username"], password=cfg["password"], connection_timeout=10,
                 allow_local_infile=False,  # or the server could ask for files from this machine
             )
-            yield conn.cursor()
+            yield _Cursor(conn.cursor(), line)
         except BaseException as exc:
             line.cut()  # or closing the connection would read every row still on its way
             if not isinstance(exc, driver.Error):
@@ -123,7 +141,7 @@ async def load_table(
 
 def _newest_rows(cur: Any, table: str, limit: int) -> tuple[pl.DataFrame, str | None]:
     cur.execute("SET time_zone = '+00:00'")
-    for timeout in (f"max_execution_time = {STATEMENT_SECONDS * 1000}", f"max_statement_time = {STATEMENT_SECONDS}"):
+    for timeout in (f"max_execution_time = {guard.STATEMENT_SECONDS * 1000}", f"max_statement_time = {guard.STATEMENT_SECONDS}"):
         try:
             cur.execute(f"SET SESSION {timeout}")
             break

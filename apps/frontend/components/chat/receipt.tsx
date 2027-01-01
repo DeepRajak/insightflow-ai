@@ -92,7 +92,7 @@ export function Receipt({ answer, datasetId, verified }: { answer: AIQueryRespon
             type="button"
             disabled={verify.isPending}
             onClick={() =>
-              verify.mutate(answer.query_id, {
+              verify.mutate({ queryId: answer.query_id, verified: !verified }, {
                 onSuccess: (r) => toast.success(r.is_verified ? 'Marked as checked. Similar questions will learn from it.' : 'No longer marked as checked'),
                 onError: (e) => toast.error(problemText(e, 'Could not save that. Try again.')),
               })

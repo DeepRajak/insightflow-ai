@@ -209,9 +209,12 @@ async def test_a_collapse_hidden_by_the_total_is_still_found():
         rows += [(day + timedelta(days=i), "Outlet", small / 7) for i in range(7)]
     _, _, inv = await prepare(pl.DataFrame(rows, schema=["date", "store", "sales"], orient="row"))
     scope, _ = await inv.resolve_scope(grain="week")
-    seg = await inv.segment_history(scope, [{"dimension": "store", "segment": "Outlet"}])
-    assert seg["unusual"]
-    assert not (await inv.segment_history(scope, [{"dimension": "store", "segment": "Main"}]))["unusual"]
+    found = await inv.locate(scope, (await inv.headline(scope))["change"], await inv.series(scope))
+    assert [p["segment"] for p in found["path"]] == ["Outlet"] and found["place"]["distance"] > 5
+    result = await inv.investigate(scope, False)
+    story = plain_story(result)
+    assert story["headline"].startswith("Sales in Outlet fell 9") and story["headline"].endswith("The total hides it.")
+    assert not story_writer.review(story, result)
 
 
 class TestDetect:
@@ -237,7 +240,7 @@ class TestDetect:
 def references(value):
     if isinstance(value, dict):
         for k, v in value.items():
-            if k in ("evidence", "ranked_by") and isinstance(v, str):
+            if k in ("evidence",) and isinstance(v, str):
                 yield v
             else:
                 yield from references(v)
@@ -280,15 +283,125 @@ async def test_every_query_that_runs_is_on_record(planted):
     assert all(len(e["rows"]) <= 10 for e in left)
     many = next(e for e in left if e["title"].startswith("Revenue by order id"))
     assert many["title"] == "Revenue by order id (first 10 of 201 rows)"
-    if planted:  # the splits of the West that say nothing are there too
-        assert {"Revenue by channel within West", "Revenue by town within West (first 10 of 45 rows)"} <= {e["title"] for e in left}
 
 
-async def test_the_query_that_picks_the_split_to_open_is_part_of_the_write_up():
+async def test_the_query_that_picks_the_place_is_part_of_the_write_up():
     r = await run(shop_frame())
-    choice = next(e for e in r["evidence"] if e["id"] == r["drivers"][0]["ranked_by"])
-    assert choice["used"] and choice["title"].startswith("Which split to look at first")
-    assert {row[0] for row in choice["rows"]} <= {d["dimension"] for d in r["drivers"]}
+    choice = next(e for e in r["evidence"] if e["id"] == r["place"]["evidence"])
+    assert choice["used"] and choice["title"].startswith("Every place against its own earlier weeks")
+    assert r["place"]["segment"] == " / ".join(p["segment"] for p in r["path"])
+
+
+def by_week(amounts: dict[str, list[float]], start=date(2026, 1, 5)) -> pl.DataFrame:
+    """Seven equal days for each weekly amount of each region."""
+    return pl.DataFrame(
+        [(start + timedelta(days=7 * w + d), name, v / 7) for name, weeks in amounts.items()
+         for w, v in enumerate(weeks) for d in range(7) if v],
+        schema=["date", "region", "sales"], orient="row",
+    )
+
+
+def wobble(size: float, weeks: int = 20, seed: int = 4) -> list[float]:
+    rng = random.Random(seed)
+    return [size * (1 + rng.uniform(-0.02, 0.02)) for _ in range(weeks)]
+
+
+async def test_a_region_that_is_nearly_everything_is_named():
+    """India is 90% of sales and fell by a third. That is India, and not "spread out"."""
+    r = await run(by_week({"India": [*wobble(9000), 6000], "UK": [*wobble(600, seed=5), 600], "US": [*wobble(400, seed=6), 400]}), grain="week")
+    assert [p["segment"] for p in r["path"]] == ["India"]
+
+
+async def test_a_fall_everywhere_names_nobody():
+    r = await run(by_week({n: [*wobble(1000, seed=i), 700] for i, n in enumerate("ABCD")}), grain="week")
+    assert r["path"] == [] and status(r, "variation") == "pass"
+    assert r["verdict"] == "caution"  # with no year to compare, it can be a holiday
+
+
+async def test_a_segment_that_goes_against_the_total_is_told_as_its_own_story():
+    r = await run(by_week({"A": [*wobble(1000), 100], "B": [*wobble(5000, seed=5), 6100]}), grain="week")
+    story = plain_story(r)
+    assert not story_writer.review(story, r)
+    assert all(s["segment"] in story["headline"] for s in r["path"][:1])
+
+
+async def test_several_that_stopped_are_the_news():
+    """Nine stations closed in Chicago, and the first version led with the one their passengers went to."""
+    shops = {f"Shop {i}": [*wobble(1000, seed=i), 1000] for i in range(6)} | {n: [*wobble(900, seed=9), 0] for n in ("North", "Pier", "Quay")}
+    shops["Shop 0"][-1] = 1600
+    r = await run(by_week(shops), grain="week")
+    story = plain_story(r)
+    assert story["headline"].startswith("Sales fell to zero in") and "Pier" in story["paragraphs"][1]["text"]
+    assert not story_writer.review(story, r)
+
+
+async def test_an_older_period_has_its_history():
+    """The chart used to hold the newest 60 periods only, so an old one seemed to have none before it."""
+    days = [date(2025, 1, 1) + timedelta(days=i) for i in range(300)]
+    rows = [(d, r, 40.0 if d == date(2025, 3, 20) else 100.0 + d.day % 3) for d in days for r in "AB"]
+    r = await run(pl.DataFrame(rows, schema=["date", "region", "sales"], orient="row"), grain="day", period=date(2025, 3, 20))
+    assert status(r, "variation") == "pass"
+
+
+async def test_a_shorter_month_is_not_a_fall():
+    days = [date(2025, 1, 1) + timedelta(days=i) for i in range(365 + 31 + 28)]
+    df = pl.DataFrame([(d, r, 100.0 + (d.day * 7 + ord(r)) % 5) for d in days for r in "AB"], schema=["date", "region", "sales"], orient="row")
+    r = await run(df, grain="month", period=date(2026, 2, 1))
+    assert r["headline"]["change_pct"] < -9 and r["path"] == [] and r["verdict"] != "solid"
+    assert status(r, "length") == "warn" and status(r, "variation") == "warn"
+
+
+async def test_a_region_whose_last_days_did_not_arrive_is_called_out():
+    """Every day has records, from the others. Only the total of the West is short."""
+    df = by_week({"West": wobble(3000, 21), "East": wobble(4000, 21, seed=5)})
+    last = date(2026, 1, 5) + timedelta(weeks=20)
+    df = df.filter(~((pl.col("region") == "West") & (pl.col("date") >= last + timedelta(days=3))))
+    r = await run(df, grain="week", period=last)
+    assert r["path"][0]["segment"] == "West" and status(r, "arrived") == "warn" and r["verdict"] != "solid"
+
+
+async def test_a_new_name_is_not_a_loss():
+    r = await run(by_week({"West": [*wobble(3000), 0], "Western": [0] * 20 + [3010], "East": [*wobble(4000, seed=5), 4000]}), grain="week")
+    assert status(r, "renamed") == "warn" and r["verdict"] != "solid"
+
+
+async def test_a_shop_that_closes_on_sundays():
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(60)]
+    days = days[:next(i for i in range(50, 60) if days[i].weekday() == 6) + 1]
+    rows = [(d, r, 5.0 if d.weekday() == 6 else 100.0) for d in days for r in "AB"]
+    r = await run(pl.DataFrame(rows, schema=["date", "region", "sales"], orient="row"), grain="day", period=days[-1])
+    assert status(r, "weekday") == "warn" and r["verdict"] != "solid"
+
+
+async def test_a_change_of_mix_is_not_blamed_on_a_segment():
+    """Each region charges what it always did. There are only more orders from the cheap one."""
+    rows = [
+        (date(2026, 1, 5) + timedelta(days=i), r, p)
+        for i in range(70) for r, p, n in (("Cheap", 10.0, 4 if i < 63 else 20), ("Dear", 90.0, 10)) for _ in range(n)
+    ]
+    r = await run(pl.DataFrame(rows, schema=["date", "region", "price"], orient="row"), grain="week", metric="price")
+    story = plain_story(r)
+    assert "mostly from a change of mix in region" in story["headline"]
+    assert not story_writer.review(story, r)
+
+
+async def test_one_huge_order_is_not_a_change_in_a_region():
+    df = by_week({"A": wobble(1000, 21), "B": wobble(5000, 21, seed=5)})
+    last = date(2026, 1, 5) + timedelta(weeks=20, days=2)
+    r = await run(pl.concat([df, pl.DataFrame([(last, "A", 900.0)], schema=df.schema, orient="row")]), grain="week", period=last)
+    story = plain_story(r)
+    assert r["path"] == [] and r["searched"]["one_record"]["segment"] == "A"
+    assert any("except A, and there one record of 900 on 27 May 2026" in p["text"] for p in story["paragraphs"])
+    assert not story_writer.review(story, r)
+
+
+async def test_amounts_in_two_currencies_are_not_one_total():
+    frame = by_week({"A": wobble(1000, 12), "B": wobble(900, 12)}).with_columns(
+        sales=pl.when(pl.col("region") == "A").then(pl.lit("$")).otherwise(pl.lit("€")) + pl.col("sales").round(2).cast(pl.Utf8)
+    )
+    clean, report = clean_dataframe(frame)
+    assert report["mixed_currency"] == {"sales": ["$", "€"]} and not report["currency"]
+    assert any("adds different currencies together" in w for w in report["warnings"])
 
 
 async def test_the_check_on_normal_movement_shows_where_its_expected_value_comes_from():
@@ -593,3 +706,10 @@ async def test_a_further_query_nobody_quotes_is_marked_as_not_used(fake_ai):
     fake_ai.replies = [{"findings": [{"text": "It sold 137 on Monday.", "evidence": ["F1"]}], "next_steps": []}]
     await write_story(r, None)
     assert [e["used"] for e in r["evidence"] if e.get("followup")] == [True, False]
+
+
+@pytest.mark.parametrize(("label", "verb"), [
+    ("Revenue", "was"), ("Rides", "were"), ("Total sales", "were"), ("Average rides", "was"), ("Gross", "was"),
+])
+def test_the_verb_fits_the_measure(label, verb):
+    assert story_writer.were(label) == verb

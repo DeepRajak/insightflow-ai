@@ -10,6 +10,8 @@ import { CopyField } from '@/components/shared/copy-field'
 import { DeleteDialog } from '@/components/shared/delete-dialog'
 import { FIELD } from '@/components/shared/field'
 import { LoadError } from '@/components/shared/load-error'
+import { NeedsAccount } from '@/components/shared/needs-account'
+import { useCurrentUser } from '@/hooks/use-current-user'
 import { problemText } from '@/hooks/use-datasets'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { api, setWorkspaceId, type Role, type Team } from '@/lib/api'
@@ -27,6 +29,7 @@ type Member = Team['members'][number]
 export default function TeamPage() {
   const { data, isLoading, isError, refetch } = useQuery({ queryKey: ['team'], queryFn: api.team.get })
   const { canManage } = useWorkspace()
+  const { isGuest } = useCurrentUser()
   return (
     <div className="space-y-14">
       <PageHead title="Team">Everyone here works from the same data, the same definitions and the same receipts.</PageHead>
@@ -35,7 +38,11 @@ export default function TeamPage() {
       {data && (
         <>
           <People team={data} />
-          {canManage && <Invites team={data} />}
+          {canManage && (isGuest ? (
+            <Block title="Invite someone"><NeedsAccount to="invite people" /></Block>
+          ) : (
+            <Invites team={data} />
+          ))}
           <Block title="What each role can do">
             <dl className={ROWS}>
               {(['viewer', 'editor', 'admin', 'owner'] as const).map((r) => (
@@ -55,6 +62,7 @@ export default function TeamPage() {
 
 function People({ team }: { team: Team }) {
   const qc = useQueryClient()
+  const { isGuest } = useCurrentUser()
   // Who goes is kept after the dialog closes, or it would say "Remove undefined?" while it fades.
   const [leaving, setLeaving] = useState<Member | null>(null)
   const [asking, setAsking] = useState(false)
@@ -87,7 +95,8 @@ function People({ team }: { team: Team }) {
           <li key={m.id} className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-ink/20 py-4">
             <div className="min-w-0 flex-1 basis-56">
               <p className="truncate font-medium">{m.name}{m.you && <span className="font-normal text-ink-mute"> (you)</span>}</p>
-              <p className="truncate text-sm text-ink-mute">{m.email}</p>
+              {/* The address of a demo is made up. */}
+              {!isGuest && <p className="truncate text-sm text-ink-mute">{m.email}</p>}
             </div>
             {m.manageable && !m.you ? (
               <select

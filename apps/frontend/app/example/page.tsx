@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import Link from "next/link"
 
 import { WriteUp } from "@/components/investigation/write-up"
 import { ActionLink } from "@/components/landing/action-link"
@@ -29,6 +30,7 @@ export default function ExamplePage() {
               <p className="mt-1">
                 InsightFlow was given 32 weeks of its orders and asked what changed. This is the page it wrote
                 {example.result.story.written_by === "rules" && ", without any AI"}.
+                {" "}There is also <Link href="/example/chicago" className="font-medium text-ink underline decoration-ink/40 underline-offset-4 hover:decoration-ink">one from real data</Link>.
               </p>
             </>
           }

@@ -89,7 +89,8 @@ async def test_verified_answer_is_reused(client, shop, db, test_user, fake_ai):
         "/api/queries/ai", json={"dataset_id": str(shop.id), "question": "what is the total revenue"}
     )).json()
     assert body["evidence"]["grade"] == "verified"
-    assert (await client.post(f"/api/queries/{q.id}/verify")).json()["is_verified"] is False
+    undone = await client.post(f"/api/queries/{q.id}/verify", json={"verified": False})
+    assert undone.json()["is_verified"] is False
 
 
 async def test_business_rules_reach_the_model(client, shop, fake_ai):

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.api.common import ready_dataset
+from app.api.common import after_answer, ready_dataset
 from app.config import settings
 from app.database.session import get_db
 from app.dependencies import get_current_user, get_current_workspace, get_workspace_to_ask
@@ -173,7 +173,7 @@ async def start_investigation(
     audit.record(db, workspace.id, user, "investigation.started", subject, dataset=ds.name, thing=row)
     await db.commit()
     await db.refresh(row)
-    bg.add_task(service.run_investigation_impl, str(row.id))
+    after_answer(bg, db, service.run_investigation_impl, str(row.id))
     return {
         "id": row.id, "dataset_id": row.dataset_id, "title": row.title, "status": row.status,
         "created_at": row.created_at, "started_by": user.name,

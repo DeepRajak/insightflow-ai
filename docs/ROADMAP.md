@@ -104,7 +104,7 @@ up for a stranger, on a small free server.
 
 - [x] A finished investigation anyone can read without an account, at `/example`
 - [x] Account basics: reset or change a password, change a name, delete an account, sessions that really end
-- [x] "Watches your numbers" made true: connected sources are read every day, and one that stops says why
+- [x] "Watches your numbers" made true: connected sources are read again, and one that stops says why
 - [x] Dashboards and shared links on current data, with its date, the queries if you want, and an end date
 - [x] An investigation as a PDF
 - [x] "Ask" as its own page, with a conversation that survives leaving it
@@ -123,18 +123,30 @@ A second, harsher look: does each part earn its place, and is each sentence true
 - [x] Findings end when newer data arrives, and carry the day they were found
 - [x] A query under every large figure on the Brief and on dashboards
 - [x] A goal in trouble leads to where it falls short
-- [x] A web address may return CSV, so a published Google Sheet can be read every day
+- [x] A web address may return CSV, so a published Google Sheet can be read again and again
 - [x] Every claim on the public pages checked by running the code. The wrong ones are listed in the [review](REVIEW.md)
 
 Removed: the reports page, the PDF of a dataset, the bell, the second question page, "saved" answers, and a third of the
 landing page.
 
+### Done: an attempt to break it
+A third look, as a statistician and as an attacker. What it found is in the [review](REVIEW.md#the-second-look-1-january-2027).
+
+- [x] One search for the place that changed, used by the Brief and by every investigation, with the number of places compared
+  taken into account
+- [x] Checks for a renamed segment, a feed that stopped, two currencies, a change of mix, and an extra weekend
+- [x] An investigation of real public data with a known event, at `/example/chicago`
+- [x] A demo in one click, without an account
+- [x] Scheduled checks by the server itself, while it is awake
+- [x] Limits on what one query, one file and one account can take
+- [x] A policy that limits where a page can send anything
+- [x] Migrations and API tests on Postgres in CI
+
 ### Next, in this order
-1. Put this version online and use it on real numbers for two weeks
-2. One investigation of public data with a known event, published next to the made-up shop
-3. The same hidden changes given to a general assistant, and the comparison published, also if it wins
-4. Finish sign-in: confirm new addresses by email, limit which scripts a page may run, move the session out of their reach
-5. Questions across two tables in one workspace
+1. Use it on real numbers for two weeks, and have three people who did not make it try it
+2. The same hidden changes given to a general assistant, and the comparison published, also if it wins
+3. Move the session out of reach of scripts, and ask people to confirm their address
+4. Questions across two tables in one workspace
 
 The reasons are at the end of the [review](REVIEW.md#what-to-do-next-in-this-order).
 

@@ -573,3 +573,50 @@ async def test_a_first_password_needs_a_fresh_google_sign_in(anon_client, google
         "/api/auth/password", json={"new_password": NEW}, headers=_bearer(renewed["access_token"])
     )
     assert res.status_code == 400 and "Google" in res.json()["detail"]
+
+
+# ── API keys ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("how", ["change", "reset"])
+async def test_a_new_password_ends_every_key(anon_client, db, test_user, how):
+    """Someone who knew the old one may have made a key, and it opens the same data."""
+    test_user.email_verified_at = datetime.now(UTC)  # so this is not about who owns the address
+    other = await create_user(db, name="Other", email="other@example.com", password=OLD)
+    db.add(ApiKey(user_id=other.id, name="theirs", key_hash="t", prefix="ifk_"))
+    await db.commit()
+    mine = _bearer(tokens.create_access_token(test_user.id, test_user.token_version))
+    keys = [(await anon_client.post("/api/api-keys", json={"name": n}, headers=mine)).json()["plaintext"] for n in "ab"]
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+
+    async def opens(key):
+        return (await anon_client.post("/api/mcp", json=ping, headers=_bearer(key))).status_code
+
+    assert [await opens(k) for k in keys] == [200, 200]
+    if how == "change":
+        res = await anon_client.put(
+            "/api/auth/password", json={"current_password": "testpassword123", "new_password": NEW}, headers=mine
+        )
+        assert res.status_code == 200, res.text
+    else:
+        await db.refresh(test_user)
+        token = tokens.create_reset_token(test_user.id, account_service._state(test_user))
+        _, ended = await account_service.reset_password(db, token, NEW)
+        assert ended == ["API keys"]
+    assert [await opens(k) for k in keys] == [401, 401]
+    said = await db.scalar(select(AuditEvent.target).where(AuditEvent.action.in_(("auth.password_changed", "auth.password_reset"))))
+    assert said == "2 API keys ended too"
+    assert await db.scalar(select(ApiKey.revoked_at).where(ApiKey.name == "theirs")) is None
+
+
+async def test_a_person_has_at_most_ten_keys(client, db, test_user):
+    async def make():
+        return await client.post("/api/api-keys", json={"name": "k"})
+
+    made = [await make() for _ in range(10)]
+    assert {r.status_code for r in made} == {201}
+    refused = await make()
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "You have 10 keys, and 10 is the most. Revoke one you no longer use first."
+    assert (await client.delete(f"/api/api-keys/{made[0].json()['id']}")).status_code == 200
+    assert (await make()).status_code == 201

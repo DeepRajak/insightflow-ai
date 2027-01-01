@@ -75,7 +75,7 @@ function Shared({ item }: { item: SharedInvestigation }) {
     >
       <footer className="flex flex-wrap items-center justify-between gap-x-10 gap-y-5 border-t border-ink pt-8">
         <p className="max-w-md leading-relaxed text-ink-mute">
-          InsightFlow watches a dataset and writes a page like this when something changes. It is free to try.
+          InsightFlow finds what changed in a dataset and writes a page like this about it. It is free to try.
         </p>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <Link href="/register" className={action('primary')}>Try it on your own file</Link>

@@ -81,13 +81,16 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONRe
 
 
 class VisitorLimit:
-    """EVERYTHING, for every route. slowapi's own middleware breaks answers sent in several parts."""
+    """EVERYTHING, for every route. slowapi's own middleware breaks answers sent in several parts.
+
+    Only the address that wakes the server is left out. It asks nothing of the database.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and limiter.enabled and not scope["path"].startswith("/health"):
+        if scope["type"] == "http" and limiter.enabled and scope["path"] != "/health/live":
             key = ("everything", visitor(Request(scope)))
             if not limiter.limiter.hit(EVERYTHING, *key):
                 detail, headers = _too_many(EVERYTHING, *key)

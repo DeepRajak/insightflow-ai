@@ -1,5 +1,5 @@
-// Opens the site in a real browser and makes the first visit a new person makes: read the example,
-// sign up, load the sample shop, investigate it, write down the outcome, share a dashboard, sign out
+// Opens the site in a real browser and makes the first visit a new person makes: open the demo with one
+// click and turn it into an account, read the example, sign up, load the sample shop, investigate it, write down the outcome, share a dashboard, sign out
 // and in again.
 //
 //   1. python scripts/run_local.py          in apps/backend
@@ -33,6 +33,9 @@ const person = {
   password: randomBytes(12).toString('base64url'),
 }
 
+/** For the account that the demo becomes. */
+const keeper = { ...person, name: 'Kim Keeper', email: `kim-${randomBytes(5).toString('hex')}@example.com` }
+
 const browser = await puppeteer.launch({ executablePath: chrome, args: ['--no-first-run', '--enable-unsafe-swiftshader'] })
 const context = await browser.createBrowserContext()
 const page = await context.newPage()
@@ -46,6 +49,8 @@ page.on('console', (m) => m.type() === 'error' && !m.text().includes('Failed to 
 page.on('response', (r) => r.status() >= 400 && !expected.has(r.status()) && problems.push(`${r.status()} ${r.url()}`))
 const expected = new Set()
 
+/** The Brief has read its data once the headline has a figure in it. */
+const firstFinding = () => page.waitForFunction(() => /\d/.test(document.querySelector('h1')?.innerText ?? ''), { timeout: 60_000 })
 const at = (path) => page.waitForFunction((p) => location.pathname === p || (p.endsWith('/') && location.pathname.startsWith(p)), {}, path)
 const reads = (text, where = page) => where.waitForFunction((t) => document.body.innerText.includes(t), {}, text)
 const open = (path) => page.goto(SITE + path, { waitUntil: 'networkidle2' })
@@ -82,6 +87,31 @@ const steps = {
       }
     }
   },
+  async 'one click opens the demo with a finding in it'() {
+    await open('/')
+    await press('Open the demo')
+    await at('/dashboard')
+    await firstFinding()
+    await reads('This is a demo with made-up data')
+  },
+  async 'the demo says what needs an account'() {
+    await open('/settings/team')
+    await reads('Create an account to invite people')
+    await open('/register')
+    await at('/settings') // where the demo can be kept
+  },
+  async 'keeping the demo makes it an account with the same data'() {
+    await fill('input[autocomplete=name]', keeper.name)
+    await fill('input[type=email]', keeper.email)
+    await fill('input[type=password]', keeper.password)
+    await page.keyboard.press('Enter')
+    await at('/dashboard')
+    await firstFinding()
+    await page.waitForFunction(() => !document.body.innerText.includes('This is a demo'))
+    await press('Account menu')
+    await press('Sign out')
+    await at('/login')
+  },
   async 'a page of the app asks a visitor to sign in'() {
     await open('/goals')
     await at('/login')
@@ -97,7 +127,7 @@ const steps = {
   async 'the sample shop gives a first finding'() {
     const sample = await page.waitForFunction(() => [...document.querySelectorAll('button')].find((b) => /sample/i.test(b.innerText) && !b.disabled))
     await sample.asElement().click()
-    await page.waitForFunction(() => /\d/.test(document.querySelector('h1')?.innerText ?? ''), { timeout: 60_000 })
+    await firstFinding()
   },
   async 'investigating it ends with checks and queries'() {
     await press('See where it came from')

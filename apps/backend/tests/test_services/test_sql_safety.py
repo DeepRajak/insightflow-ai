@@ -187,3 +187,30 @@ def test_comments_go_and_the_rest_stays_as_it_was_written():
     assert enforce_limit(sql, 5).split() == "SELECT a , 'x -- y' AS b FROM data LIMIT 5".split()
     assert enforce_limit("SELECT 1 AS limit_ -- LIMIT 3") == "SELECT 1 AS limit_ LIMIT 1000"
     assert validate_sql("SELECT 1; ; -- done") == (True, "") and not validate_sql("SELECT 1; SELECT 2;")[0]
+
+
+# ── Lists and structs written out ─────────────────────────────────────
+
+MANY = ", ".join(f"c{i}" for i in range(21))
+
+
+@pytest.mark.parametrize("sql", [
+    f"SELECT [{MANY}] FROM data", f"SELECT ({MANY}) FROM data", f"SELECT row({MANY}) FROM data",
+    "SELECT {" + ", ".join(f"'k{i}': c" for i in range(21)) + "} FROM data",
+])
+def test_a_list_of_many_columns_is_refused(sql):
+    ok, why = validate_sql(sql)
+    assert not ok and "up to 20 columns" in why
+
+
+@pytest.mark.parametrize("sql", [
+    f"SELECT [{', '.join(map(str, range(300)))}][1] AS a",
+    f"SELECT * FROM data WHERE a IN ({MANY})",
+    f"SELECT coalesce({MANY}) FROM data GROUP BY ({MANY})",
+    f"SELECT * EXCLUDE ({MANY}) FROM data",
+    f"SELECT * FROM data UNPIVOT (v FOR m IN ({MANY}))",
+    "SELECT 'hex(', bin, query, substring(a FROM 1 FOR 2) FROM data",
+    "SELECT {'a': x, 'b': 1} AS s, [x, y] AS l FROM data",
+])
+def test_long_lists_of_other_kinds_are_fine(sql):
+    assert validate_sql(sql) == (True, "")

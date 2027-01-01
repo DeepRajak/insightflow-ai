@@ -1,9 +1,10 @@
 import type { CSSProperties } from "react"
 import Link from "next/link"
 import { bigChanges } from "@/components/accuracy/summary"
+import { OpenDemo } from "@/components/shared/open-demo"
 import { HERO_LABEL } from "@/components/three/choreography"
 import results from "@/lib/accuracy.json"
-import { ActionLink } from "./action-link"
+import { ActionLink, actionLink } from "./action-link"
 import { UNANSWERED } from "./example-facts"
 import { heroLabelSpot, type Frame } from "./hero-still"
 import { STEPS } from "./story-data"
@@ -28,11 +29,11 @@ export function Investigation() {
       <p className="mt-3 max-w-[29rem] text-base leading-relaxed md:mt-7 md:text-lg">
         Upload a spreadsheet of sales, orders or costs. InsightFlow finds the week or month that moved, shows which
         product or region it sits in, and runs checks that could prove it wrong.
-        {/* On a phone this is said further down, next to the queries. */}
-        <span className="hidden md:inline"> Fixed code does the finding, so the same file gives the same answer every time.</span>
+        {/* A phone has no room for it above the picture. */}
+        <span className="hidden md:inline"> The demo is a made-up shop, and it needs no account.</span>
       </p>
       <div className="mt-4 flex max-w-[29rem] flex-wrap items-center gap-x-6 gap-y-0.5 sm:gap-3 md:mt-7 xl:max-w-[37rem]">
-        <ActionLink href="/accuracy">Hide a change and test it</ActionLink>
+        <OpenDemo className={actionLink("ink", "disabled:cursor-default")} noteClassName="mt-2" />
         <ActionLink
           href="/example"
           tone="outline"
@@ -41,10 +42,10 @@ export function Investigation() {
           Read an example
         </ActionLink>
         <Link
-          href="/register"
+          href="/accuracy"
           className="inline-block py-2 font-medium underline decoration-ink/40 underline-offset-[6px] hover:decoration-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink sm:ml-2"
         >
-          Create a free account
+          Test its accuracy
         </Link>
       </div>
       <p className="tabular mt-1.5 max-w-[29rem] text-sm text-ink-mute md:mt-6 md:text-base">

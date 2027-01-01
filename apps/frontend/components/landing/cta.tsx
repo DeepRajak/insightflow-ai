@@ -1,5 +1,6 @@
+import { OpenDemo } from "@/components/shared/open-demo"
 import { REPO_URL } from "@/lib/site"
-import { ActionLink } from "./action-link"
+import { ActionLink, actionLink } from "./action-link"
 import { Byline } from "./byline"
 import { PrintedReceipt } from "./printed-receipt"
 
@@ -12,13 +13,14 @@ export function CTASection() {
           <h2 className="heading-display text-[clamp(2.9rem,6.6vw,6.25rem)]">Bring a file and a question.</h2>
           <p className="mt-5 max-w-[30rem] text-lg leading-relaxed md:mt-7">
             Upload a spreadsheet, ask what changed, and read the query behind the answer. It is free. There is no card to
-            enter.
+            enter, and the demo needs no account.
           </p>
           <div className="mt-7 flex flex-wrap gap-3 md:mt-8">
             <ActionLink href="/register" tone="paper">Create a free account</ActionLink>
-            <ActionLink href="/example" className="border-paper bg-transparent hover:bg-paper hover:text-ink focus-visible:outline-paper">
-              Read an example
-            </ActionLink>
+            <OpenDemo
+              className={actionLink("ink", "border-paper bg-transparent hover:bg-paper hover:text-ink focus-visible:outline-paper")}
+              noteClassName="max-w-[30rem]"
+            />
           </div>
           <Byline className="mt-8 max-w-[30rem] leading-relaxed [&_a:focus-visible]:outline-paper [&_a]:decoration-paper/60 [&_a:hover]:decoration-paper">
             {REPO_URL && (

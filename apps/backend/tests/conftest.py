@@ -12,8 +12,12 @@ from collections.abc import AsyncIterator
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
+
+# Of an empty database that the migrations have run on. Everything in it is deleted.
+POSTGRES = os.environ.get("TEST_POSTGRES_URL", "")
 
 # Set test env BEFORE importing app — settings is cached at import.
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
@@ -40,6 +44,14 @@ def fresh_limits():
     from app.middleware import rate_limit
 
     rate_limit.reset_counts()
+
+
+@pytest.fixture(autouse=True)
+def room_in_memory(monkeypatch):
+    """All tests share one process, which may hold more than the server is allowed to."""
+    from app.services import query_limits
+
+    monkeypatch.setattr(query_limits, "resident_bytes", lambda: 0)
 
 
 @pytest.fixture(autouse=True)
@@ -137,7 +149,17 @@ def event_loop():
 
 @pytest_asyncio.fixture
 async def test_engine():
-    """Per-test in-memory async SQLite engine."""
+    """A new in-memory SQLite database for each test, or the migrated Postgres in TEST_POSTGRES_URL, emptied after it."""
+    if POSTGRES:
+        from app.models import Base
+
+        engine = create_async_engine(POSTGRES, poolclass=NullPool)
+        yield engine
+        async with engine.begin() as conn:
+            await conn.execute(text(f"TRUNCATE {', '.join(t.name for t in Base.metadata.sorted_tables)} CASCADE"))
+        await engine.dispose()
+        return
+
     engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
         connect_args={"check_same_thread": False},

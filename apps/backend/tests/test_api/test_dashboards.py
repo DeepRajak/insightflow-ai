@@ -197,10 +197,37 @@ async def test_visitors_at_the_same_time_start_one_refresh(client, load, shop, c
     # A visitor does not wait in line. They get the last result, with its date.
     await reload(load, shop, shop_frame())
     runs.clear()
-    async with dashboard_service._refreshing:
+    async with dashboard_service._refreshing.setdefault(shop.id, asyncio.Lock()):
         waiting = (await asyncio.wait_for(client.get(f"/d/{slug}"), 20)).json()
     assert waiting["widgets"][0]["result_data"] == pages[0].json()["widgets"][0]["result_data"]
     assert runs == []
+
+
+async def test_a_slow_dataset_does_not_hold_up_the_others(client, load, shop, chart, board, db):
+    other = await load(shop_frame(), name="Another shop")
+    slow, quick = await chart(), await chart(dataset_id=other.id)
+    boards = [await board(widget(q), name=str(q.id)) for q in (slow, quick)]
+    await reload(load, shop)
+    await reload(load, other)
+    async with dashboard_service._refreshing.setdefault(shop.id, asyncio.Lock()):
+        waiting = asyncio.create_task(client.get(f"/api/dashboards/{boards[0]}"))
+        page = (await asyncio.wait_for(client.get(f"/api/dashboards/{boards[1]}"), 20)).json()
+        assert page["widgets"][0]["result_data"]["rows"] != quick.result_data["rows"] and not waiting.done()
+    assert (await waiting).json()["widgets"][0]["result_data"]["rows"] != slow.result_data["rows"]
+
+
+async def test_a_busy_server_leaves_a_chart_for_the_next_view(client, load, shop, chart, board, monkeypatch):
+    d = await board(widget(await chart()))
+    await reload(load, shop)
+
+    async def busy(*args, **kwargs):
+        raise query_service.Busy("Other queries are still running.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(query_service, "run_untrusted_sql", busy)
+        before = (await client.get(f"/api/dashboards/{d}")).json()["widgets"][0]["result_data"]
+    after = (await client.get(f"/api/dashboards/{d}")).json()["widgets"][0]["result_data"]
+    assert before["rows"] and after["rows"] != before["rows"]
 
 
 BY_MONTH = "SELECT DATE_TRUNC('month', order_date) AS month, SUM(revenue) AS revenue FROM data GROUP BY 1 ORDER BY 1"

@@ -1,12 +1,12 @@
 # InsightFlow: an honest review
 
-_24 December 2026_
+_24 December 2026, and a harder look on 1 January 2027_
 
 What the product is worth today, what was cut and added after looking at every page, and what is still weak.
 
 **Who did the reviewing.** AI agents did, each on its own: one on how the features fit together, one on the look of
 every screen, one as a recruiter, a shop owner and a data analyst, and several on the code. Their claims were run
-against the code before anything was changed. No outside person has used this version. It went online after this was written, on 25 December 2026.
+against the code before anything was changed. It went online on 25 December 2026. No outside person is known to have used it.
 
 ## The verdict
 
@@ -27,7 +27,42 @@ page. Each worked. Together they made the product look like every other analytic
 is true, and the site now says so. This is for the same numbers coming back every week: the same checks run each time,
 each load is compared with the last, somebody's answer to "what was it?" is kept, and the error rate is published.
 
-## What was cut, changed and added
+## The second look: 1 January 2027
+
+The first review looked at pages. This one tried to break the answers and the server, as a statistician and as an attacker
+would. It was worse than expected. The code was in good order. The analysis was not as good as the page about it said.
+
+| What was wrong | What was done |
+|---|---|
+| It followed the largest change from column to column. A product that collapsed inside a region that rose was missed, and a large segment that always swings was blamed | Every segment and pair is now held against its own past in one query. The more that are compared, the further one has to be |
+| The Brief searched in another way than an investigation. The two could name different places | One search for both |
+| “Checks passed” was printed on all 38 wrong findings of its own test | Checks were added for a renamed segment, a feed that stopped, two currencies, a change of mix and an extra Sunday. The accuracy page still prints how often a stamped finding was wrong |
+| A February looked like a collapse next to a January | Months are compared per day |
+| Nobody had seen it work on real data | It was given 73,004 real rows from Chicago's trains, with no hints. It found the week nine stations closed. [Read it](https://insightflowai.vercel.app/example/chicago) |
+| A single clever query could take all the memory of the server | Functions that make large values weigh them first. One query at a time for a workspace, three in all |
+| A small file could unpack to gigabytes, and nothing limited how many datasets one account made | Limits on both |
+| A visitor had to register before seeing anything | **Open the demo**: one click, no account, deleted after a day |
+| It promised to read sources every day, and nothing did | The server does it itself while it is awake, and the pages say that |
+| All tests ran on SQLite, the live site runs on Postgres | The migrations and the tests of the API now also run on Postgres |
+
+**What it did to the score.** Both versions were measured on shops they had never seen: the old one on 24 December, the new one
+on 1 January.
+
+| | Before | Now |
+|---|---|---|
+| Changes worth 5% of sales or more, named exactly | 312 of 366 | 334 of 366 |
+| All hidden changes, named exactly | 440 of 864 | 608 of 864 |
+| False alarms in quiet shops | 24 of 480 | 11 of 480 |
+| Findings stamped “Checks passed” that were exactly right | 411 of 509 | 608 of 645 |
+| Blamed something else | 14 of 864 | 27 of 864 |
+
+The last line got worse. In 18 of the 27 it said that the whole total had moved, with the stamp “Take care”, and did not
+see that one product was behind it. Shops with a few huge orders are still the hardest: 4 false alarms in 60.
+
+A new comparison keeps the score honest. Sorting the same sales by the size of the change, as any spreadsheet can, names 259
+of the 366 large ones.
+
+## What was cut, changed and added in December
 
 | Cut | Why |
 |---|---|
@@ -98,15 +133,17 @@ November. The AI had to work out the dates itself. Now code works them out and t
 
 ## What is still weak
 
-- **Nobody has used it.** No live server, no real customer data, no outside user. Every figure about accuracy comes from
-  one kind of made-up shop, and the tool and the test were made together.
+- **Nobody has used it.** No customer data and no outside user. The figures about accuracy come from one kind of made-up
+  shop, and the tool and the test were made together. One real dataset with a known event is an example, not a proof.
 - **It works on one table at a time.** "Did the campaign change orders?" needs two. This is the most limiting thing it
   cannot do.
 - **The free server sleeps.** The first visit after a pause can take about a minute. Only a paid server removes that.
 - **Work runs inside the web server.** A restart stops a load or an investigation. Someone has to start it again, from the beginning.
 - **Both AI models come from Google.** If Google is down, new questions fail with a clear message. Investigations go on.
-- **Sessions are kept where scripts on the page can read them,** and there is no policy yet that limits which scripts
-  may run. New accounts do not have to confirm their address.
+- **Sessions are kept where scripts on the page can read them.** A policy now limits where a page can send anything, but
+  inline scripts still have to be allowed.
+- **The memory limits are a fence, not a wall.** They weigh the functions known to be dangerous. A hard limit needs a
+  process of its own for each query, and the free server has no room for one.
 - **Goals, dashboards and teams do not make it different.** They are sound, and other tools do them better. They stay
   because a small team needs them next to the findings, not because anyone would choose the product for them.
 
@@ -117,10 +154,10 @@ the scheduled checks, and the settings of the live server and database.
 
 ## What to do next, in this order
 
-1. **Put it online and use it on real numbers for two weeks.** Nothing else on this list is worth as much.
-2. **Run one investigation of public data with a known event,** and publish it next to the made-up shop.
-3. **Give the same hidden changes to a general assistant** and publish the comparison, also if it wins.
-4. **Finish sign-in:** confirm addresses, limit scripts, move the session out of their reach.
-5. **Answer questions across two tables.** Last, because it adds new ways to be wrong, which the test has to catch.
+1. **Use it on real numbers for two weeks,** and get three people who are not its maker to try it. Nothing else on this
+   list is worth as much.
+2. **Give the same hidden changes to a general assistant** and publish the comparison, also if it wins.
+3. **Move the session out of reach of scripts,** and ask people to confirm their address.
+4. **Answer questions across two tables.** Last, because it adds new ways to be wrong, which the test has to catch.
 
 What was considered and dropped is in the [roadmap](ROADMAP.md).

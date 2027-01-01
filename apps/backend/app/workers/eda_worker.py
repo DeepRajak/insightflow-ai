@@ -15,7 +15,8 @@ from app.models.dataset import Dataset
 from app.services import insights_service, pipeline
 from app.services.connectors.errors import is_panic
 from app.services.query_service import DataUnavailable
-from app.services.recovery import INTERRUPTED
+from app.services.recovery import INTERRUPTED, load_failed
+from app.utils.scan_lock import one_scan
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,8 @@ async def _run(dataset_id: str, still_ours: Callable[[], bool]) -> None:
 
 async def _scan(db: AsyncSession, ds: Dataset) -> None:
     try:
-        await insights_service.scan_dataset(db, ds)
+        async with one_scan(ds.id):
+            await insights_service.scan_dataset(db, ds)
     except Exception:
         logger.exception("First scan failed for dataset %s", ds.id)
         await db.rollback()
@@ -101,7 +103,5 @@ async def _failed(dataset_id: uuid.UUID, reason: str) -> None:
     async with AsyncSessionLocal() as db:
         ds = await db.get(Dataset, dataset_id)
         if ds:
-            ds.eda_status, ds.ai_summary = "failed", reason
-            if ds.source_type in insights_service.CONNECTED:
-                ds.source_error = reason
+            await load_failed(db, ds, reason)
             await db.commit()

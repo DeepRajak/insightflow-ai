@@ -22,6 +22,7 @@ from app.models.investigation import Investigation
 from app.models.monitoring import DatasetSnapshot
 from app.services import anomaly, metrics_service, query_service
 from app.services.investigation.engine import CannotInvestigate, Investigator, Scope
+from app.services.investigation.story import were, what_stopped
 from app.services.profile import Measure, Profile, build_profile, format_value
 
 logger = logging.getLogger(__name__)
@@ -142,15 +143,16 @@ def _sentence(finding: dict[str, Any], m: Measure, scope: Scope, head: dict[str,
     size = f" {abs(pct):.1f}%" if pct is not None else ""
     if finding["kind"] == "trend":
         return (
-            f"{m.label} has {'risen' if verb == 'rose' else 'fallen'} for {finding['periods']} "
+            f"{m.label} {'have' if were(m.label) == 'were' else 'has'} {'risen' if verb == 'rose' else 'fallen'} for {finding['periods']} "
             f"{scope.grain}s in a row, {abs(pct or 0):.1f}% in total."
         )
     now = format_value(head["current"], m.format, currency)
     then = format_value(head["baseline"], m.format, currency)
     if finding["kind"] == "recovery":
-        return f"{m.label} is back to its usual level at {now} in {scope.current.phrase}, after {then} the {scope.grain} before."
+        many = were(m.label) == "were"
+        return f"{m.label} {'are' if many else 'is'} back to {'their' if many else 'its'} usual level at {now} in {scope.current.phrase}, after {then} the {scope.grain} before."
     text = f"{m.label} {verb}{size} in {scope.current.phrase}, from {then} to {now}."
-    if path:
+    if path and (path[-1]["share"] or 0) > 0:
         where = " / ".join(str(p["segment"]) for p in path)
         share = path[-1]["share"]
         if share <= 100.5:
@@ -290,15 +292,21 @@ async def _look_for_changes(db: AsyncSession, dataset: Dataset, profile: Profile
             ]
             if not points or points[-1]["period"] != scope.current.start.isoformat():
                 continue
-            finding = detect([float(p["value"]) for p in points])
+            finding = detect([inv.even(scope, p["period"], float(p["value"])) for p in points])
             # The total can look ordinary while one segment has collapsed inside it.
             head = await inv.headline(scope)
+            if finding:  # found in months made equally long, and told in the amounts people know
+                back = finding.get("periods", 1)
+                then, now = float(points[-1 - back]["value"]), float(points[-1]["value"])
+                finding["change_pct"] = (now - then) / abs(then) * 100 if then else None
             path: list[dict[str, Any]] = []
+            place: dict[str, Any] | None = None
+            searched: dict[str, Any] | None = None
             if (not finding and m is profile.measures[0]) or (finding and finding["kind"] == "anomaly"):
-                drivers = await inv.decompose(scope, head["change"]) if head["change"] else []
-                path, _ = await inv.drill_down(scope, head["change"], drivers)
-            segment = await inv.segment_history(scope, path) if not finding else None
-            if segment and segment["unusual"]:
+                where = await inv.locate(scope, head["change"], points)  # the same way as an investigation, so they agree
+                path, place, searched = where["path"], where["place"], where["searched"]
+            segment = place if not finding else None
+            if segment:
                 finding = {"kind": "segment", "severity": "warning", "change_pct": segment["change_pct"]}
             looked[m.key, scope.grain] = scope.current.start.isoformat()
             if not finding:
@@ -324,7 +332,9 @@ async def _look_for_changes(db: AsyncSession, dataset: Dataset, profile: Profile
             workspace_id=dataset.workspace_id,
             kind=finding["kind"],
             severity=finding["severity"],
-            narrative=_sentence(finding, m, scope, head, path, profile.currency, segment),
+            narrative=" ".join(filter(None, [
+                _sentence(finding, m, scope, head, path, profile.currency, segment), what_stopped(searched, scope.current.phrase),
+            ])),
             evidence_sql=next(e.sql for e in inv.evidence if e.id == source),
             evidence_data={
                 "metric": m.key, "metric_label": m.label, "format": m.format,

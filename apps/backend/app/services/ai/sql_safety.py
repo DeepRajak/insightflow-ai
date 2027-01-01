@@ -27,11 +27,64 @@ _FILE_FUNCTIONS = re.compile(
     r"(?:list_|array_)?reduce)\"?\s*\(",
     re.IGNORECASE,
 )
+# These build lists from lists or text from text, and nothing tells how long the result will be. They take the
+# server's memory before DuckDB can count it. No question about a table needs them.
+_MULTIPLIES = re.compile(
+    r"\b((?:list_|array_)?(?:transform|apply|grade_up)|map_concat|(?:to_)?(?:hex|base64|binary)|bin|url_encode)\"?\s*\(",
+    re.IGNORECASE,
+)
+# SQL inside a string, which none of these checks would see.
+_RUNS_TEXT = re.compile(r"\b(query|query_table|json_execute_serialized_sql)\"?\s*\(", re.IGNORECASE)
+_MAX_WRITTEN_OUT = 20
 # The way past the limits that query_service puts on functions. U&"" spells a name in codes.
 _BUILT_IN = re.compile(r"""\bsystem"?\s*\.\s*"?\w+"?\s*[.(]|\bU&["']""", re.IGNORECASE)
-_STRING = re.compile(r"'(?:[^']|'')*'")
-# Comments, strings, quoted names and $$ strings, where any character may appear.
-_QUOTED = re.compile(r"""--[^\r\n]*|/\*.*?\*/|[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|(\$\w*\$).*?\1""", re.DOTALL)
+# Comments, strings, quoted names and $$ strings, where any character may appear. An E or a $ that ends a
+# name does not start a string: reading `DATE'\\'` or `a$$` as one would hide what comes after it.
+_QUOTED = re.compile(
+    r"""--[^\r\n]*|/\*.*?\*/|(?<![\w$])[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|(?<![\w$])(\$\w*\$).*?\1""",
+    re.DOTALL,
+)
+
+
+def _code(sql: str) -> str:
+    """The query without comments and without the text in strings. Quoted names stay, because they can name a function."""
+    return _QUOTED.sub(lambda m: m[0] if m[0][0] == '"' else " " if m[0][0] in "-/" else "''", sql)
+
+
+_WORD = re.compile(r'"(?:[^"]|"")*"|\w+|[^\w\s]')
+_CONSTANTS = {"null", "true", "false", "date", "timestamp", "interval"}
+
+
+def _written_out(code: str) -> str | None:
+    """Why a list, struct or tuple in the query is refused: made in a loop, or too many items that are not constants.
+
+    It copies every list it holds, for 2,048 rows at once.
+    """
+    opened: list[list[Any]] = []  # bracket or None for a function call, items with a name in them, has this one a name
+    before = ""
+    for word in _WORD.findall(code):
+        if word in "[{(":
+            call = word == "(" and before not in ("row", "select", "then", "else") and (before[:1].isalnum() or before[:1] in '_"')
+            opened.append([None if call else word, 0, False])
+        elif opened:
+            inside = opened[-1]
+            if word in "]}),":
+                inside[1] += inside[2]
+                inside[2] = False
+                if inside[0] and inside[1] > _MAX_WRITTEN_OUT:
+                    return f"A list in the query can hold up to {_MAX_WRITTEN_OUT} columns. Use fewer, or turn them into rows."
+                if word != ",":
+                    opened.pop()
+                    if opened and inside[1]:
+                        opened[-1][2] = True
+            elif word == ":":
+                inside[2] = False  # that was the name of a field
+            elif word.lower() == "for" and inside[0] == "[":
+                return "A list made with FOR is not allowed. Use unnest(...) and work on its rows."
+            elif (word[0] in '_"' or word[0].isalpha()) and word.lower() not in _CONSTANTS:
+                inside[2] = True
+        before = word.lower()
+    return None
 
 
 def _read(sql: str) -> list[tuple[Any, str]]:
@@ -92,7 +145,17 @@ def validate_sql(sql: str) -> tuple[bool, str]:
     match = _FILE_FUNCTIONS.search(stripped)
     if match:
         return False, f"Function not allowed: {match.group(1)}"
-    if _BUILT_IN.search(_STRING.sub("''", stripped)):
+    code = _code(sql)
+    match = _MULTIPLIES.search(code)
+    if match:
+        return False, f"Function not allowed: {match.group(1)}. It can fill the server's memory. Use unnest(...) to work on a list."
+    match = _RUNS_TEXT.search(code)
+    if match:
+        return False, f"Function not allowed: {match.group(1)}. Write the query itself instead."
+    why = _written_out(code)
+    if why:
+        return False, why
+    if _BUILT_IN.search(code):
         return False, "Call functions by their plain name, without system. or U& in front"
     # The checks above read the text with another parser. This one asks the engine that will run it.
     types = _statement_types(sql)
