@@ -1,8 +1,13 @@
 """Checking somebody's writing: the figures must stay hidden and the comparison must be ours."""
 from __future__ import annotations
 
+import asyncio
 import io
+import threading
+import time
+import tracemalloc
 import zipfile
+import zlib
 
 import pytest
 
@@ -235,29 +240,138 @@ def test_reads_word_and_slides_in_order():
     assert reader.read("a.PPTX", deck).split("\n\n") == ["Slide 1", "Slide 2", "Slide 10"]
 
 
-def test_reads_a_pdf():
-    text = "BT /F1 12 Tf 72 720 Td (Revenue was 5,000 in March.) Tj ET"
-    objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+def stream(body: str, about: str = "") -> bytes:
+    packed = zlib.compress(body.encode())
+    return f"<< {about} /Filter /FlateDecode /Length {len(packed)} >>\nstream\n".encode() + packed + b"\nendstream"
+
+
+def pdf(text: str, *, pages: int = 1, form: str = "") -> bytes:
+    """A PDF whose pages all draw the same `text`, which may draw `form` with `/X Do`."""
+    kids = " ".join(f"{5 + n} 0 R" for n in range(pages))
+    fonts = "/Font << /F1 3 0 R >>"
+    page = (
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
-        "/Resources << /Font << /F1 5 0 R >> >> >>",
-        f"<< /Length {len(text)} >>\nstream\n{text}\nendstream",
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        f"/Resources << {fonts} /XObject << /X {5 + pages} 0 R >> >> >>"
+    )
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Kids [{kids}] /Count {pages} >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", stream(text), *[page.encode()] * pages,
+        stream(form, f"/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << {fonts} >>"),
     ]
-    body, offsets = "%PDF-1.4\n", []
+    body, offsets = b"%PDF-1.4\n", []
     for n, o in enumerate(objects, 1):
         offsets.append(len(body))
-        body += f"{n} 0 obj\n{o}\nendobj\n"
-    xref = len(body)
-    body += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
-    body += f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
-    assert "Revenue was 5,000 in March." in reader.read("a.pdf", body.encode())
+        body += b"%d 0 obj\n%b\nendobj\n" % (n, o)
+    end = f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    end += f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{len(body)}\n%%EOF"
+    return body + end.encode()
+
+
+def test_reads_a_pdf():
+    text = reader.read("a.pdf", pdf("BT /F1 12 Tf 72 720 Td (Revenue was 5,000 in March.) Tj ET", pages=2))
+    assert text == "Revenue was 5,000 in March.\n\nRevenue was 5,000 in March."
+
+
+def test_a_text_box_inside_a_paragraph_is_read_once_and_in_its_place():
+    w = '<w:d xmlns:w="w"><w:p><w:t>Before</w:t><w:tab/><w:t>box</w:t><w:box><w:p><w:t>Inside</w:t></w:p></w:box></w:p><w:p/></w:d>'
+    assert reader.read("a.docx", office({"word/document.xml": w})) == "Before box\n\nInside"
+    # Office may also write its parts in UTF-16.
+    assert reader.read("a.docx", office({"word/document.xml": w.encode("utf-16")})) == "Before box\n\nInside"
+
+
+@pytest.mark.parametrize("xml", [
+    "<x>" + "<a/>" * 1_000_000 + "</x>",  # was 160 MB from a file of 4 kB
+    "<p>" * 500_000,
+    "<x>" + "".join(f"<a{i}/>" for i in range(200_000)) + "</x>",
+    "<x " + " ".join(f'a{i}=""' for i in range(200_000)) + "/>",
+], ids=["empty elements", "deep", "names", "attributes"])
+def test_a_small_office_file_never_takes_much_memory(xml):
+    body = office({"word/document.xml": xml})
+    del xml
+    tracemalloc.start()
+    try:
+        with pytest.raises(reader.CannotRead):
+            reader.read("a.docx", body)
+        assert tracemalloc.get_traced_memory()[1] < 8_000_000
+    finally:
+        tracemalloc.stop()
+
+
+def test_the_parts_of_a_file_are_measured_together(monkeypatch):
+    monkeypatch.setattr(reader, "_MAX_UNPACKED", 100_000)
+    deck = {f"ppt/slides/slide{n}.xml": "<x><p><t>Sales</t></p>" + " " * 40_000 + "</x>" for n in (1, 2, 3)}
+    assert reader.read("a.pptx", office({n: deck[n] for n in list(deck)[:2]})) == "Sales\n\nSales"
+    with pytest.raises(reader.CannotRead, match="too large to read"):
+        reader.read("a.pptx", office(deck))
+
+
+def test_a_zip_that_lists_too_many_parts_is_refused_unopened(monkeypatch):
+    monkeypatch.setattr(reader, "_MOST_PARTS", 5)
+    with pytest.raises(reader.CannotRead, match="normal Office file"):
+        reader.read("a.docx", office({f"{n}": "" for n in range(6)}))
+
+
+def test_a_stream_that_pages_share_counts_for_each_of_them(monkeypatch):
+    """A file of 2 kB with one long stream and 60 pages asked for an hour."""
+    from pypdf import PageObject
+
+    body = pdf("BT /F1 12 Tf " + "(a) Tj " * 30_000 + "ET", pages=60)
+    assert len(body) < 20_000
+    monkeypatch.setattr(PageObject, "extract_text", lambda self: pytest.fail("it began before it had looked"))
+    with pytest.raises(reader.CannotRead, match="too large to read"):
+        reader.read("a.pdf", body)
+
+
+def test_a_pdf_that_would_take_hours_ends_by_itself(monkeypatch):
+    """What one page draws again and again is not in its own stream, so only the clock stops it."""
+    monkeypatch.setattr(reader, "READ_SECONDS", 0.5)
+    body = pdf("/X Do " * 5_000, form="BT /F1 12 Tf " + "(a) Tj " * 5_000 + "ET")
+    started = time.monotonic()
+    with pytest.raises(reader.CannotRead, match="took too long"):
+        reader.read("a.pdf", body)
+    assert time.monotonic() - started < 5
+
+
+def test_an_office_file_has_a_deadline_too(monkeypatch):
+    monkeypatch.setattr(reader, "READ_SECONDS", -1)
+    with pytest.raises(reader.CannotRead, match="took too long"):
+        reader.read("a.docx", office({"word/document.xml": "<p><t>5,000</t></p>"}))
+
+
+async def test_files_are_read_one_at_a_time(monkeypatch):
+    running, most, go_on = 0, 0, threading.Event()
+
+    def read(name, body):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        go_on.wait(5)
+        running -= 1
+        return name
+
+    monkeypatch.setattr(reader, "read", read)
+    first, second = (asyncio.create_task(reader.read_in_turn(n, b"")) for n in "ab")
+    await asyncio.sleep(0.05)
+    monkeypatch.setattr(reader, "_WAIT_SECONDS", 0.05)
+    with pytest.raises(reader.CannotRead, match="Other files are being read"):
+        await reader.read_in_turn("c", b"")
+    go_on.set()
+    assert await asyncio.gather(first, second) == ["a", "b"] and most == 1
+
+
+def test_a_very_long_text_is_refused_before_it_is_tidied():
+    with pytest.raises(reader.CannotRead, match="more than 1,000,000 characters"):
+        reader.read("a.txt", b"5,000 " * 200_000)
+    lines = "x" * 70 + "\n" + "a\n" * 200_000  # every line goes on from the one before
+    started = time.monotonic()
+    assert len(reader.tidy(lines)) == 400_070
+    assert time.monotonic() - started < 5
 
 
 @pytest.mark.parametrize("name, body", [
     ("a.exe", b"x"), ("a.docx", b"not a zip"), ("a.pdf", b"not a pdf"), ("a.txt", b"   "),
     ("a.docx", office({"word/document.xml": '<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>'})),
-    ("a.docx", office({"word/document.xml": "<x>" + " " * (reader._MAX_PART + 10) + "</x>"})),
+    ("a.docx", office({"word/document.xml": "<x>" + " " * (reader._MAX_UNPACKED + 10) + "</x>"})),
 ], ids=["type", "not a zip", "not a pdf", "empty", "entities", "unpacks huge"])
 def test_bad_files_are_refused_with_a_reason(name, body):
     with pytest.raises(reader.CannotRead):

@@ -176,6 +176,7 @@ async def test_me_never_shows_the_password(client, test_user):
     body = (await client.get("/api/auth/me")).json()
     assert set(body) == {
         "id", "name", "email", "provider", "plan", "created_at", "has_password", "email_verified",
+        "ends_at",
     }
 
 

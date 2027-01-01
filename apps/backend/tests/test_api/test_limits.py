@@ -1,6 +1,7 @@
 """Rate limits, request size, headers, and what the server checks when it starts."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -308,3 +309,25 @@ async def test_a_local_link_can_carry_a_download_name(anon_client, monkeypatch, 
     named = await get(link)
     assert named.status_code == 200 and named.headers["content-disposition"].startswith("attachment")
     assert (await get(link.replace("March", "April"))).status_code == 403
+
+
+async def test_the_health_page_asks_the_database_once_in_a_while(anon_client, monkeypatch):
+    asked = []
+
+    async def check():
+        asked.append(1)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(main, "_check_health", check)
+    monkeypatch.setattr(main, "_health", None)
+    answers = await asyncio.gather(*(anon_client.get("/health") for _ in range(5)))
+    assert [a.json() for a in answers] == [{"status": "ok"}] * 5 and len(asked) == 1
+    monkeypatch.setattr(main, "_health", (0.0, {"status": "old"}))
+    assert (await anon_client.get("/health")).json() == {"status": "ok"} and len(asked) == 2
+
+
+async def test_only_the_address_that_wakes_the_server_is_not_counted(anon_client, monkeypatch):
+    monkeypatch.setattr(rate_limit, "EVERYTHING", parse("2/minute"))
+    monkeypatch.setattr(main, "_health", (float("inf"), {"status": "ok"}))
+    assert [(await anon_client.get("/health/live")).status_code for _ in range(4)] == [200] * 4
+    assert [(await anon_client.get("/health")).status_code for _ in range(3)] == [200, 200, 429]

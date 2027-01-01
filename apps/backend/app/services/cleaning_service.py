@@ -364,9 +364,16 @@ def _clean_column(s: pl.Series, report: dict[str, Any]) -> pl.Series:
             number = _to_number(s, sample, real)
             if number:
                 result, detail = number
-                for symbol in "$€£¥₹":
-                    if (s.str.contains(symbol, literal=True).mean() or 0) > 0.5:  # type: ignore[operator]
-                        report["currency"][col] = symbol
+                shares = {c: s.str.contains(c, literal=True).mean() or 0 for c in "$€£¥₹"}
+                signs = [c for c, share in shares.items() if share > 0.01]  # type: ignore[operator]
+                if len(signs) > 1:
+                    report.setdefault("mixed_currency", {})[col] = signs
+                    warnings.append(
+                        f"{col}: the amounts are in {' and '.join(signs)}. They were read as plain numbers, so a total "
+                        "of this column adds different currencies together."
+                    )
+                elif signs and shares[signs[0]] > 0.5:  # type: ignore[operator]
+                    report["currency"][col] = signs[0]
         if result is not None:
             converted(detail)
             unexpected = _real(s.filter(result.is_null() & s.is_not_null()))

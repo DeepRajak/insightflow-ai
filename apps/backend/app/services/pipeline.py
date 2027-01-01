@@ -55,7 +55,7 @@ async def refresh_dataset(db: AsyncSession, ds: Dataset, *, introduce: bool) -> 
     new_copy = None
     saved = False
     # Only one source at a time, because its rows wait in memory for their turn to be cleaned.
-    turn = guard.loading() if ds.source_type in insights_service.CONNECTED else contextlib.nullcontext()
+    turn = guard.loading(ds.workspace_id) if ds.source_type in insights_service.CONNECTED else contextlib.nullcontext()
     # Nothing may reach the database before `_save` has looked, or it would compare our own changes.
     with db.no_autoflush:
         try:
@@ -80,6 +80,7 @@ async def refresh_dataset(db: AsyncSession, ds: Dataset, *, introduce: bool) -> 
             ds.cleaning_report = report
             if old_copy and set(hidden) - private_before:
                 await share_service.close_links_showing(db, ds, set(hidden) - private_before)
+                ds.ai_summary = None  # written before these were private, so it may quote them
 
             if introduce:
                 # Saved before the model is asked for anything: it can take a minute.

@@ -20,6 +20,8 @@ export function useCurrentUser() {
     user: query.data ?? null,
     isLoading: enabled && query.isLoading,
     isAuthed: Boolean(query.data),
+    /** In a demo: no sign-up, and some things need an account first. */
+    isGuest: query.data?.provider === 'guest',
     error: query.error,
     refetch: query.refetch,
   }

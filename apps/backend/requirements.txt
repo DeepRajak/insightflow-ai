@@ -31,7 +31,7 @@ pyarrow==23.0.1          # hands rows from Polars to DuckDB, and reads Excel fil
 
 # File parsing
 fastexcel==0.12.0        # required by polars.read_excel
-pypdf>=7.2,<8                # text of a PDF someone wants checked
+pypdf>=7.4.2,<8              # text of a PDF someone wants checked
 
 # Object storage (MinIO / S3 / R2 — same boto3 client)
 boto3==1.35.92

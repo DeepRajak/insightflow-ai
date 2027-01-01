@@ -6,6 +6,7 @@ selling in the West. The same seed gives the same shop on the same day.
 """
 from __future__ import annotations
 
+import io
 import random
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -38,6 +39,13 @@ PLANTED = Change()
 def is_sample(file_path: str | None) -> bool:
     """The stored file says so. It outlives a rename, and goes when someone uploads their own file instead."""
     return bool(file_path) and file_path.endswith(f"/{FILE_NAME}")
+
+
+def parquet(today: date) -> bytes:
+    """The shop as the file that is stored and loaded."""
+    buffer = io.BytesIO()
+    build(today).write_parquet(buffer)
+    return buffer.getvalue()
 
 
 def build(today: date, *, change: Change | None = PLANTED, seed: int = 20, noise: float = 0.14) -> pl.DataFrame:

@@ -29,6 +29,37 @@ jobs:
         working-directory: apps/backend
         run: pytest -q -n auto   # in-memory SQLite, no services needed
 
+  # The live site uses Postgres and the tests above do not. Here the migrations run on an empty one, and the
+  # tests of the API run on what they made.
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+        working-directory: apps/backend
+      - name: Migrate an empty database
+        working-directory: apps/backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/postgres
+          SYNC_DATABASE_URL: postgresql+psycopg://postgres:test@localhost:5432/postgres
+        run: alembic upgrade head
+      - name: Test the API on it
+        working-directory: apps/backend
+        env:
+          TEST_POSTGRES_URL: postgresql+asyncpg://postgres:test@localhost:5432/postgres
+        run: pytest -q tests/test_api
+
   frontend:
     runs-on: ubuntu-latest
     steps:

@@ -1,14 +1,14 @@
-"""Questions about a dataset: asked in words or as SQL, listed, pinned and verified."""
+"""Questions about a dataset: asked in words or as SQL, listed and verified."""
 
 import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.common import ready_dataset
-from app.config import settings
 from app.database.session import get_db
 from app.dependencies import get_current_user, get_current_workspace, get_workspace_to_ask
 from app.middleware.rate_limit import limiter
@@ -97,7 +97,7 @@ async def ai_usage(
     workspace: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ) -> AIUsage:
-    limit = settings.WORKSPACE_DAILY_AI_CEILING
+    limit = await budget.ceiling(db, workspace.id)
     used = await budget.used_today(db, workspace.id)
     return AIUsage(used=min(used, limit), limit=limit, resets_at=budget.resets_at())
 
@@ -146,27 +146,19 @@ async def list_queries(
     return [QueryHistoryItem.model_validate(q) for q in res.scalars()]
 
 
-@router.post("/{query_id}/pin")
-async def toggle_pin(
-    query_id: uuid.UUID,
-    workspace: Workspace = Depends(get_current_workspace),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    """Pinned questions are offered first when someone adds a chart to a dashboard."""
-    q, _ = await _question(db, query_id, workspace)
-    q.is_pinned = not q.is_pinned
-    await db.commit()
-    return {"id": str(q.id), "is_pinned": q.is_pinned}
+class VerifyRequest(BaseModel):
+    verified: bool = True
 
 
 @router.post("/{query_id}/verify")
-async def toggle_verified(
+async def set_verified(
     query_id: uuid.UUID,
+    payload: VerifyRequest | None = None,
     user: User = Depends(get_current_user),
     workspace: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Confirm an answer, or take that back.
+    """Confirm an answer, or take that back. Sending the same twice changes nothing. Without a body it confirms.
 
     A verified answer's SQL is re-run whenever the same question comes up, and is
     shown to the AI as an example for other questions about this dataset.
@@ -174,12 +166,12 @@ async def toggle_verified(
     q, ds = await _question(db, query_id, workspace)
     if not q.generated_sql or q.type != "ai":
         raise HTTPException(400, "Only an answered question can be verified")
-    if q.verified_at:
-        q.verified_at = q.verified_by = None
-    else:
-        q.verified_at, q.verified_by = datetime.now(UTC), user.id
+    wanted = payload.verified if payload else True
+    if wanted == (q.verified_at is not None):
+        return {"id": str(q.id), "is_verified": wanted}  # the first person to confirm it stays the one on record
+    q.verified_at, q.verified_by = (datetime.now(UTC), user.id) if wanted else (None, None)
     audit.record(
-        db, workspace.id, user, "query.verified" if q.verified_at else "query.unverified", q.input_text, dataset=ds.name
+        db, workspace.id, user, "query.verified" if wanted else "query.unverified", q.input_text, dataset=ds.name
     )
     await db.commit()
-    return {"id": str(q.id), "is_verified": q.verified_at is not None}
+    return {"id": str(q.id), "is_verified": wanted}

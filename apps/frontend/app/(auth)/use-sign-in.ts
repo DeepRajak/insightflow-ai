@@ -1,29 +1,38 @@
 'use client'
 
+import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { useWakeServer } from '@/components/shared/waking'
-import { api, ApiError, getAccessToken, getRefreshToken, setTokens, type TokenPair } from '@/lib/api'
+import { api, ApiError, getAccessToken, getRefreshToken, isDemo, setTokens, type TokenPair } from '@/lib/api'
 import { afterSignIn } from '@/lib/utils'
 
 type From = 'google' | 'form'
 
-/** Someone who is still signed in does not need these pages. */
-export function useSkipWhenSignedIn() {
+/**
+ * Someone who is still signed in does not need these pages. In a demo they may sign in to their own
+ * account, and creating one is done in the settings, where the demo comes along.
+ */
+export function useSkipWhenSignedIn(inDemo: 'stay' | 'keep') {
   const router = useRouter()
   useEffect(() => {
     if (!getAccessToken()) return
+    if (isDemo()) {
+      if (inDemo === 'keep') router.replace('/settings')
+      return
+    }
     // Also puts back the flag cookie, or the middleware would send them straight back here.
     setTokens(getAccessToken(), getRefreshToken())
     router.replace(afterSignIn())
-  }, [router])
+  }, [router, inDemo])
 }
 
 /** Signing in, by any of the ways: one request at a time, one message about what went wrong. */
 export function useSignIn(goTo: () => string = afterSignIn) {
   const router = useRouter()
+  const qc = useQueryClient()
   const asleep = useWakeServer()
   const [pending, setPending] = useState<From | null>(null)
   const [problem, setProblem] = useState<{ from: From; text: string } | null>(null)
@@ -38,6 +47,11 @@ export function useSignIn(goTo: () => string = afterSignIn) {
     setPending(from)
     try {
       const tokens = await ask()
+      if (isDemo()) {
+        // Nothing of the demo may show up in the account.
+        setTokens(null, null)
+        qc.clear()
+      }
       setTokens(tokens.access_token, tokens.refresh_token)
       // Stays until it is closed: it says that a password ended.
       if (tokens.notice) toast.warning(tokens.notice, { duration: Infinity, closeButton: true })

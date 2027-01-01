@@ -2,7 +2,8 @@
 
 Permission is decided here and not in each route. `get_current_workspace` lets a viewer
 read, and needs at least an editor for anything that is not a GET, so a new route is
-closed to viewers unless it says otherwise.
+closed to viewers unless it says otherwise. What a demo may not do is listed in one place,
+`guest_service.REFUSED`. A new route that reaches other people or systems belongs there too.
 """
 from __future__ import annotations
 
@@ -15,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
 from app.models.user import User, Workspace, WorkspaceMember
-from app.services import team_service
-from app.services.auth_service import get_user_by_id, get_user_default_workspace
+from app.services import guest_service, team_service
+from app.services.auth_service import get_user_by_id, get_user_default_workspace, is_guest
 from app.utils.jwt import SESSION_ENDED, bearer_token, decode_token
 
 _NEEDS = {
@@ -37,6 +38,7 @@ class Access:
 
 
 async def get_current_user(
+    request: Request,
     authorization: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> User:
@@ -47,6 +49,12 @@ async def get_current_user(
     user = await get_user_by_id(db, payload["sub"])
     if not user or payload.get("ver", 0) != (user.token_version or 0):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, SESSION_ENDED)
+    if is_guest(user):
+        if guest_service.is_over(user):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, guest_service.ENDED)
+        if refused := guest_service.refusal(request):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, refused)
+        guest_service.note_visit(user)
     return user
 
 

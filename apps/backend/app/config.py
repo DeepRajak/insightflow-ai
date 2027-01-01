@@ -76,12 +76,21 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 10
     MAX_CELLS: int = 5_000_000  # rows x columns, checked before a compressed file is unpacked
 
+    # ── The demo ──────────────────────────────────────────────
+    # A temporary account that needs no sign-up. It is deleted with everything in it after this long.
+    GUEST_HOURS: int = 24
+    MAX_GUESTS: int = 40
+    GUEST_UPLOAD_MB: int = 3
+
     # ── Behind a proxy ────────────────────────────────────────
     # The header that carries the visitor's address, for example CF-Connecting-IP. Empty means
     # the connecting address is used. Set it only if the proxy always overwrites that header.
     CLIENT_IP_HEADER: str | None = None
 
     # ── Scheduled jobs ────────────────────────────────────────
+    # The server reads connected sources and sends the Brief by itself while it is awake. Off leaves
+    # that to the signed requests below. Both may be used: neither repeats what the other has done.
+    IN_PROCESS_SCHEDULE: bool = True
     # Signs the requests that start the scheduled jobs. Whatever sends them needs the same value.
     CRON_HMAC_SECRET: str = "dev-hmac-secret-change-in-prod"
 
@@ -101,6 +110,11 @@ class Settings(BaseSettings):
     # AI calls, whatever they are for. A question takes one or two, an upload two.
     WORKSPACE_DAILY_AI_CEILING: int = 200
     APP_DAILY_AI_CEILING: int = 1000  # all workspaces together
+    # Demos, and accounts whose address nobody has confirmed: anyone can make as many as they like. So
+    # each gets less, and together they may use only this share of the app's day. The rest is always
+    # there for people who have shown who they are.
+    UNCONFIRMED_DAILY_AI_CEILING: int = 20
+    UNCONFIRMED_SHARE: float = 0.6
     # What the provider allows the whole project, per model. The free tier allows 15. 0 turns it off.
     AI_CALLS_PER_MINUTE: int = 15
 

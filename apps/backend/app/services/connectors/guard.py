@@ -12,6 +12,7 @@ import selectors
 import socket
 import threading
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, TypeVar
@@ -29,6 +30,8 @@ T = TypeVar("T")
 
 LOAD_SECONDS = 180
 TEST_SECONDS = 20
+STATEMENT_SECONDS = 60  # what a database may take to find the rows, and it says nothing meanwhile
+_QUIET_SECONDS = STATEMENT_SECONDS + 5  # so a silence longer than that is not work
 _LOAD_WAIT = 300
 _TEST_WAIT = 15
 _DIAL_SECONDS = 10
@@ -38,31 +41,44 @@ _loading = asyncio.Semaphore(1)
 _testing = asyncio.Semaphore(2)
 _load_thread = ThreadPoolExecutor(1, "source-load")
 _test_threads = ThreadPoolExecutor(2, "source-test")
+_waiting: set[uuid.UUID] = set()  # workspaces with a source in the queue
 
 
-@contextlib.asynccontextmanager
-async def _turn(lane: asyncio.Semaphore, wait: float, busy: str) -> AsyncIterator[None]:
+async def _take(lane: asyncio.Semaphore, wait: float, busy: str) -> None:
     try:
         async with asyncio.timeout(wait):
             await lane.acquire()
     except TimeoutError:
         raise SourceError(busy) from None
+
+
+@contextlib.asynccontextmanager
+async def loading(workspace_id: uuid.UUID) -> AsyncIterator[None]:
+    """One source at a time. Hold it until the rows are cleaned: they wait for that in memory.
+
+    Take it before `heavy_work()`, never inside. A workspace has one place in the queue, or the slow
+    sources of one would keep everyone else waiting.
+    """
+    if workspace_id in _waiting:
+        raise SourceError("Another source of this workspace is already waiting to be read. Try again in a few minutes.")
+    _waiting.add(workspace_id)
+    try:
+        await _take(_loading, _LOAD_WAIT, "Another source is still being read. Try again in a few minutes.")
+    finally:
+        _waiting.discard(workspace_id)
     try:
         yield
     finally:
-        lane.release()
+        _loading.release()
 
 
-def loading() -> contextlib.AbstractAsyncContextManager[None]:
-    """One source at a time. Hold it until the rows are cleaned: they wait for that in memory.
-
-    Take it before `heavy_work()`, never inside.
-    """
-    return _turn(_loading, _LOAD_WAIT, "Another source is still being read. Try again in a few minutes.")
-
-
-def testing() -> contextlib.AbstractAsyncContextManager[None]:
-    return _turn(_testing, _TEST_WAIT, "Other connections are being tested right now. Try again in a minute.")
+@contextlib.asynccontextmanager
+async def testing() -> AsyncIterator[None]:
+    await _take(_testing, _TEST_WAIT, "Other connections are being tested right now. Try again in a minute.")
+    try:
+        yield
+    finally:
+        _testing.release()
 
 
 async def in_load_thread(work: Callable[[], T]) -> T:
@@ -89,6 +105,7 @@ class Line:
         self.reason: Exception | None = None  # why it was cut, when nobody asked for that
         self._end = time.monotonic() + seconds
         self._most = most
+        self._carried = self._taken = 0  # bytes from the server: all of them, and those that are dealt with
         self._hung_up = False
         self._far = self._dial(hosts, port)
         self._door = socket.create_server(("127.0.0.1", 0), backlog=1)
@@ -102,6 +119,10 @@ class Line:
                     (host, port), timeout=min(_DIAL_SECONDS, max(self._end - time.monotonic(), 0.1)),
                 )
         raise SourceError(UNREACHABLE)
+
+    def rows_taken(self) -> None:
+        """For a driver that asks once and then hands over the rows as they arrive: those are out of its memory."""
+        self._taken = self._carried
 
     def cut(self) -> None:
         self._hung_up = True
@@ -126,7 +147,6 @@ class Line:
 
     def _pass_on(self, near: socket.socket, far: socket.socket) -> None:
         other_end = {near: far, far: near}
-        received = 0
         with selectors.DefaultSelector() as ready:
             for end in other_end:
                 with contextlib.suppress(OSError):  # small messages go at once
@@ -136,15 +156,21 @@ class Line:
                 left = self._end - time.monotonic()
                 if left <= 0:
                     raise TimeoutError
-                for key, _ in ready.select(left):
+                heard = ready.select(min(left, _QUIET_SECONDS))
+                if not heard:
+                    raise TimeoutError
+                for key, _ in heard:
                     source: Any = key.fileobj
                     data = source.recv(_PIECE)
                     if not data:  # it has said everything, and may still be listening
                         ready.unregister(source)
                         other_end[source].shutdown(socket.SHUT_WR)
                         continue
-                    received = received + len(data) if source is far else 0
-                    if self._most and received > self._most:
+                    if source is far:
+                        self._carried += len(data)
+                    else:  # a new request, so the last answer has been read
+                        self._taken = self._carried
+                    if self._most and self._carried - self._taken > self._most:
                         self._stop(TooLarge(
                             f"The database sent more than {self._most // 1_000_000} MB at once. "
                             "Connect a view without the long text."
@@ -160,8 +186,8 @@ def line_to(
 ) -> Iterator[Line]:
     """A line to the database in `cfg`, at one of the `addresses` that were checked.
 
-    `most` is how many bytes it may send in answer to one request, for a driver that keeps a whole
-    answer in memory.
+    `most` is how many bytes it may send in answer to one request, or between two calls of
+    `rows_taken`, because a driver can keep all of that in memory.
     """
     line = Line(addresses or [cfg["host"]], int(cfg.get("port") or port), seconds, most)
     try:

@@ -143,13 +143,38 @@ async def sign_in_with_google(db: AsyncSession, person: GooglePerson) -> tuple[U
 # ── Passwords ─────────────────────────────────────────────────────────
 
 
-async def set_password(db: AsyncSession, user: User, password: str) -> None:
-    """Every session ends. The caller hands out new tokens to the one that asked."""
+# For the answer to a new password, when it ended any.
+KEYS_ENDED = "Your API keys ended with the old password. Make new ones in Settings, under Claude and MCP."
+
+
+async def _end_keys(db: AsyncSession, user: User) -> int:
+    """Whoever knew the old password may have made one, and it opens the same data. Returns how many.
+
+    Call it after the row of the person has changed: that lock is the one `api_keys.create_key` waits for.
+    """
+    ended = await db.execute(
+        update(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC)).execution_options(synchronize_session=False)
+    )
+    return ended.rowcount
+
+
+def _about_keys(ended: int) -> str | None:
+    return f"{ended} API {'key' if ended == 1 else 'keys'} ended too" if ended else None
+
+
+async def set_password(db: AsyncSession, user: User, password: str) -> int:
+    """Every session and API key ends. The caller hands out new tokens to the one that asked.
+
+    Returns how many keys that were.
+    """
     if not await auth_service.change_password(db, user, password):
         await db.rollback()
         raise AccountChanged("Your account was changed while this was being saved. Sign in again.")
-    await log(db, user, "auth.password_changed")
+    keys = await _end_keys(db, user)
+    await log(db, user, "auth.password_changed", _about_keys(keys))
     await db.commit()
+    return keys
 
 
 def _state(user: User) -> str:
@@ -189,7 +214,7 @@ async def send_reset(user_id: uuid.UUID, name: str, email: str, state: str) -> N
 
 
 async def reset_password(db: AsyncSession, token: str, password: str) -> tuple[User, list[str]]:
-    """Also returns what `_give_back` ended."""
+    """Also returns what this ended: the list from `_give_back`, or only "API keys" for an address that was confirmed."""
     payload = read_token(token, "reset")
     user = await db.get(User, payload["sub"]) if payload else None
 
@@ -207,7 +232,10 @@ async def reset_password(db: AsyncSession, token: str, password: str) -> tuple[U
     ended = await _give_back(db, user)
     user.password = hashed
     auth_service.end_sessions(user)
-    await log(db, user, "auth.password_reset")
+    keys = await _end_keys(db, user)
+    if keys:
+        ended.append("API keys")
+    await log(db, user, "auth.password_reset", _about_keys(keys))
     await db.commit()
     return user, ended
 

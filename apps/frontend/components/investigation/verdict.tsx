@@ -1,4 +1,5 @@
 import type { Verdict } from '@/lib/api'
+import results from '@/lib/accuracy.json'
 import { cn } from '@/lib/utils'
 
 export const VERDICT: Record<Verdict, { label: string; meaning: string }> = {
@@ -21,4 +22,12 @@ export function VerdictStamp({ verdict, large = false }: { verdict: Verdict; lar
       {VERDICT[verdict].label}
     </span>
   )
+}
+
+/** How often a finding with this stamp was exactly right in the published test. Nothing for a stamp that claims nothing. */
+export function stampRecord(verdict: Verdict): string | null {
+  const row = results.by_stamp.find((r) => r.stamp === verdict)
+  const all = row ? row.exact + row.partly + row.wrong_place + row.false_alarm : 0
+  // A handful says little.
+  return row && all >= 30 ? `In our test on made-up shops, ${row.exact} of ${all} findings with this stamp were exactly right.` : null
 }

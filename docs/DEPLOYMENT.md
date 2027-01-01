@@ -80,7 +80,7 @@ Confirm all 9 migrations applied: `0001_initial`, `0002_insights_and_api_keys`,
 1. New → Web Service → connect GitHub repo
 2. Root directory: `apps/backend`
 3. Runtime: **Docker** (uses `apps/backend/Dockerfile`)
-4. Region: pick the one closest to Neon
+4. Region: the one your database is in. It cannot be changed later, see [2.5](#25-moving-to-another-region)
 5. Instance type: **Free** (one worker, and keep it at one: see the note at the end of section 6)
 
 ### 2.2 Environment variables
@@ -146,7 +146,27 @@ without Cloudflare, leave it empty, because a visitor could then write the heade
 3. Everyone stays signed in. Sign-in tokens from before the update keep working until they run out.
 4. The server refuses to start with `ENVIRONMENT=production` while `JWT_SECRET_KEY`, `ENCRYPTION_KEY` or
    `CRON_HMAC_SECRET` still has its value from the code. The log names the one that is missing.
-5. Deliveries go out with the scheduled checks in `.github/workflows`, so `CRON_HMAC_SECRET` must be set in both places.
+5. Connected sources are read again and deliveries go out by the server itself, while it is awake. There is nothing to
+   set up: see [section 4](#4--scheduled-checks).
+
+### 2.5 Moving to another region
+
+Every question to the database is a round trip, and one page needs several. When the server and the database are on
+different sides of an ocean, that alone can make a page a second or more slower. Render cannot move a service, so you
+make a new one and delete the old one. The data stays where it is.
+
+1. See where both are. The Neon address contains its region, such as `ap-southeast-1` for Singapore. Render shows the
+   region of a service on its page.
+2. Make a new web service as in 2.1, in the region of the database, under another name.
+3. Copy every environment variable from the old service, with the same values. `JWT_SECRET_KEY` must stay the same or
+   everyone is signed out, and `ENCRYPTION_KEY` must stay the same or saved connections cannot be opened. Set
+   `API_PUBLIC_URL` to the new address.
+4. Open `/health` on the new address and wait for `"status": "ok"`.
+5. In Vercel, set `NEXT_PUBLIC_API_URL` to the new address and deploy again. The site only learns the address when it is
+   built, and its security rules allow requests to that address alone.
+6. Google needs no change, because its list holds the address of the site and that stays. Assistants that connect over
+   MCP need the new address, and so does an uptime service.
+7. Try the site. Then delete the old service, so that two servers do not read the same sources and send the same Brief.
 
 ---
 
@@ -189,16 +209,22 @@ not on the list above, letter for letter.
 
 ---
 
-## 4 · Scheduled checks (optional)
+## 4 · Scheduled checks
 
-Nothing calls the server on a timer now. So the server sleeps when nobody visits, connected sources are not read again
-on their own, and the Brief is not sent by itself. Loading a file, asking and investigating all work without a schedule.
+The server does these itself. Three minutes after it starts, and then once an hour for as long as it is awake, it reads
+the connected sources that are due, looks for changes, sends the Brief where it is due, and deletes demos older than a day.
 
-**To keep it awake**, let an uptime service such as UptimeRobot call `/health/live` every 10 minutes. That address
-touches no database. `/health` does, and calling it on a timer would use up Neon's free compute hours.
+The free server sleeps after 15 quiet minutes, and nothing wakes it on a timer. So "once a day" means the next time
+someone uses the site after a day has passed. What is due comes from the times stored in the database, so a restart
+repeats nothing. `IN_PROCESS_SCHEDULE=false` switches it off.
 
-**To run the checks**, let any scheduler that can run a script send this once an hour with `hourly`, once a day with
-`daily` and once a week with `weekly`. The signature is good for ten minutes and is accepted once.
+**To have it on time**, keep the server awake: let an uptime service such as UptimeRobot call `/health/live` every 10
+minutes. That address touches no database. `/health` does, and calling it on a timer would use up Neon's free compute
+hours. The hourly pass asks the database too, so a server that never sleeps uses more of those hours.
+
+**To start the checks from outside instead**, let any scheduler that can run a script send this once an hour with
+`hourly`, once a day with `daily` and once a week with `weekly`. The signature is good for ten minutes and is accepted
+once. Both may run: neither repeats what the other has done.
 
 ```bash
 cadence=daily; ts=$(date +%s)
@@ -212,14 +238,16 @@ curl --fail-with-body -X POST "$API_URL/api/internal/cron/insights/$cadence" \
 ## 5 · Smoke test (5 min)
 
 1. Visit `https://<your-vercel-app>.vercel.app`: the landing page opens, and `/example` and `/accuracy` work signed out
-2. Create an account with Google, sign out, and sign in with Google again: both end on the Brief
-3. Choose the sample shop: within a minute the Brief says what changed
-4. Press **See where it came from**: the investigation opens with its checks and queries. Press **Download PDF**
-5. Datasets → **Add data** → drop a CSV: it is read, and its page shows what is in it
-6. **Ask** → "Top 5 products by revenue" → a chart, a sentence and the query. Press **Add to a dashboard**
-7. Dashboards → **New dashboard** → start from the dataset → **Share** → open the link in a private window
-8. Settings → Delivery → send yourself a test
-9. Settings → Claude and MCP → create a key and add the server to an assistant with the command shown
+2. Press **Open the demo**: the Brief opens with a finding, and a line says when the demo is deleted. Choose **Leave the
+   demo** in the account menu
+3. Create an account with Google, sign out, and sign in with Google again: both end on the Brief
+4. Choose the sample shop: within a minute the Brief says what changed
+5. Press **See where it came from**: the investigation opens with its checks and queries. Press **Download PDF**
+6. Datasets → **Add data** → drop a CSV: it is read, and its page shows what is in it
+7. **Ask** → "Top 5 products by revenue" → a chart, a sentence and the query. Press **Add to a dashboard**
+8. Dashboards → **New dashboard** → start from the dataset → **Share** → open the link in a private window
+9. Settings → Delivery → send yourself a test
+10. Settings → Claude and MCP → create a key and add the server to an assistant with the command shown
 
 ---
 
@@ -244,4 +272,4 @@ the limits and could mark the first one's running work as failed. To grow, use a
 | "The AI is busy" | Gemini's free limit per minute, shared by the whole site | Wait a minute. A paid key lifts it |
 | "The server restarted while this was running" | Render restarted or ran out of memory | Press **Try again**. If it repeats, the file is too big for 512 MB: lower `MAX_UPLOAD_MB` or use a larger server |
 | "PDFs cannot be made on this server yet." | WeasyPrint's system libraries are missing | Check `apps/backend/Dockerfile` has `libpango-1.0-0 libcairo2 libgdk-pixbuf-2.0-0 libffi-dev` |
-| No new findings on the Brief | The daily check has not run yet | Nothing runs it on a timer: see section 4 |
+| No new findings on the Brief | The daily check has not run yet | It runs a few minutes after the server wakes: see section 4 |

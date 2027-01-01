@@ -18,12 +18,15 @@ Grain = Literal["day", "week", "month"]
 _RATE_WORDS = re.compile(
     r"(^|_)(price|rate|pct|percent|percentage|ratio|score|rating|age|avg|average|mean|median|"
     r"margin_pct|temperature|temp|latency|duration|discount|conversion|cpc|cpm|ctr|roas|height|weight|"
-    r"lat|latitude|lon|lng|longitude)($|_)"
+    r"lat|latitude|lon|lng|longitude|"
+    # Levels: what there is on a day, and not what came in. Thirty daily balances do not add up to a month.
+    r"mrr|arr|balance|stock|inventory|headcount|on_hand|followers|subscribers)($|_)"
 )
 _MONEY_WORDS = re.compile(
     r"(^|_)(revenue|sales|amount|price|cost|costs|profit|spend|spent|income|mrr|arr|gmv|fee|fees|"
     r"budget|salary|payment|paid|refund|refunds|balance|margin|total_price|subtotal|tax)($|_)"
 )
+_CURRENCY_COLUMN = re.compile(r"(^|_)(currency|ccy|currency_code)($|_)")
 _CALENDAR_PART = re.compile(r"^(year|month|day|week|quarter|hour|weekday|day_of_week|fiscal_year)$")
 _PRIMARY_ORDER = [
     "revenue", "net_revenue", "sales", "gmv", "mrr", "arr", "amount", "total_amount", "total",
@@ -97,6 +100,14 @@ class Profile:
     measures: list[Measure] = field(default_factory=list)
     dimensions: list[str] = field(default_factory=list)
     currency: str = ""
+    skipped: list[tuple[str, int]] = field(default_factory=list)  # columns with too many values to compare
+    mixed: dict[str, str] = field(default_factory=dict)  # a column of amounts in several currencies, and which
+
+    def mixed_currency(self, measure: Measure) -> str:
+        """The currencies that were added together in this measure, in words. Empty when there is one."""
+        if measure.column in self.mixed:
+            return self.mixed[measure.column]
+        return self.mixed.get("", "") if measure.format == "currency" else ""
 
     def measure(self, key: str | None) -> Measure | None:
         if not key:
@@ -173,6 +184,9 @@ def build_profile(dataset: Any, metrics: list[Any] | None = None) -> Profile:
     symbols = set(currencies.values())
     profile = Profile(currency=symbols.pop() if len(symbols) == 1 else "")
 
+    for column, signs in ((dataset.cleaning_report or {}).get("mixed_currency") or {}).items():
+        profile.mixed[column] = " and ".join(signs)
+
     times: list[tuple[int, float, str]] = []
     auto: list[Measure] = []
     dims: list[tuple[int, str]] = []
@@ -197,6 +211,10 @@ def build_profile(dataset: Any, metrics: list[Any] | None = None) -> Profile:
             and unique < max(3, 0.8 * row_count)
         ):
             dims.append((unique, name))
+            if unique > 1 and kind == "categorical" and _CURRENCY_COLUMN.search(name):
+                profile.mixed[""] = f"{unique} currencies"
+        elif kind == "categorical" and 50 < unique < 0.5 * row_count and not is_identifier_name(name):
+            profile.skipped.append((name, unique))
 
     def rank(m: Measure) -> tuple[int, int]:
         order = next((i for i, w in enumerate(_PRIMARY_ORDER) if m.key == w), None)
@@ -261,9 +279,13 @@ def shift(d: date, grain: Grain, n: int) -> date:
     return date(index // 12, index % 12 + 1, 1)
 
 
-def choose_grain(first: date, last: date) -> Grain:
+def choose_grain(first: date, last: date, gap: float = 1) -> Grain:
+    """Weeks for two years of daily data: they are all as long as each other, and months are not.
+
+    `gap` is the usual number of days between two days with data.
+    """
     span = (last - first).days
-    if span >= 240:
+    if span >= (731 if gap <= 2 else 240):
         return "month"
     if span >= 42:
         return "week"

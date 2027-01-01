@@ -1,6 +1,7 @@
 """FastAPI entrypoint."""
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import time
@@ -91,7 +92,10 @@ async def lifespan(app: FastAPI):
             await close_interrupted(db)
     except Exception as exc:  # a database that is still waking up must not keep the server down
         logger.warning("Could not close interrupted work: %s", exc)
-    yield
+    from app.workers import scheduler
+
+    async with scheduler.running():
+        yield
     await engine.dispose()
     logger.info("InsightFlow AI shutdown complete")
 
@@ -166,9 +170,23 @@ async def live() -> dict[str, str]:
     return {"status": "ok"}
 
 
+_HEALTH_KEPT_S = 30
+_health: tuple[float, dict] | None = None  # until when it holds, and the answer
+_checking = asyncio.Lock()
+
+
 @app.get("/health", tags=["meta"])
 async def health() -> dict:
-    """Liveness + readiness check."""
+    """Liveness + readiness check. Anyone can call it, so the database and Redis are asked once in 30 seconds."""
+    global _health
+    async with _checking:
+        if _health is None or _health[0] < time.monotonic():
+            answer = await _check_health()
+            _health = (time.monotonic() + _HEALTH_KEPT_S, answer)
+        return _health[1]
+
+
+async def _check_health() -> dict:
     db_ok = False
     redis_ok = False
     try:

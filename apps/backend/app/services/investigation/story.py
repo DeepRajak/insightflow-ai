@@ -17,7 +17,8 @@ from app.services.ai.belongs import SENTENCES, check_sentences
 from app.services.ai.router import complete_with_failover
 from app.services.evidence import _MONTHS, Table, check_text, tidy_figures, unsupported
 from app.services.investigation.engine import checks_that_can_lower
-from app.services.profile import format_value, period_label
+from app.services.profile import format_value, humanise, period_label
+from app.utils.text import plural
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,57 @@ def _share(share: float | None) -> str:
     return f"{share:.0f}% of the change"
 
 
+def _own_story(result: dict[str, Any]) -> bool:
+    """The finding is about one place, and the total says nothing of it: it is ordinary, or went the other way."""
+    path, place = result["path"], result.get("place")
+    if not path or not place:
+        return False
+    total_is_news = any(c["id"] == "variation" and c["status"] == "pass" for c in result["checks"])
+    return not total_is_news or (path[0]["share"] or 0) <= 0
+
+
+def were(label: str) -> str:
+    """"Revenue was", "Rides were", "Average rides was"."""
+    last = label.split()[-1].lower()
+    one = label.lower().startswith(("average", "number", "share", "count")) or last.endswith(("ss", "us", "is"))
+    return "were" if last.endswith("s") and not one else "was"
+
+
+def _how_many(names: list[str], column: str) -> str:
+    one = humanise(column).lower()
+    return plural(len(names), one, one if one.endswith("s") else re.sub(r"(?<![aeiou])y$", "ie", one) + "s")
+
+
+def what_stopped(searched: dict[str, Any] | None, period: str) -> str:
+    """Every segment with nothing at all where there always was something."""
+    return " ".join(
+        f"{_how_many(names, column)} fell to zero in {period}: {', '.join(names[:3])}"
+        + (f" and {len(names) - 3} more." if len(names) > 3 else ".")
+        for column, gone in ((searched or {}).get("stopped") or {}).items() if (names := gone["segments"])
+    )
+
+
+def _mix_moved(result: dict[str, Any]) -> dict[str, Any] | None:
+    """For an average: the segment whose share of the records changed, when that did more than any average in it."""
+    if result["scope"].get("kind") != "ratio" or not result["path"]:
+        return None
+    split = next((d for d in result["drivers"] if d["dimension"] == result["path"][0]["dimension"]), None)
+    top = next((s for s in split["segments"] if s["segment"] == result["path"][0]["segment"]), None) if split else None
+    if not split or not top or "mix_effect" not in top:
+        return None
+    mix, own = (sum(s[k] for s in split["segments"]) for k in ("mix_effect", "rate_effect"))
+    return top if abs(mix) > 1.5 * abs(own) else None
+
+
+def _per_day(result: dict[str, Any]) -> str:
+    """Said in the title when a shorter month makes or hides the change."""
+    per_day = result["headline"].get("per_day_pct")
+    if per_day is None:
+        return ""
+    return f", but {'rose' if per_day > 0 else 'fell'} {abs(per_day):.1f}% per day" if per_day * result["headline"]["change"] < 0 \
+        else f", and only {abs(per_day):.1f}% per day"
+
+
 def _biggest_part(result: dict[str, Any], part: dict[str, Any]) -> str:
     name, money = part["segment"], _money(result, part["contribution"], signed=True)
     if part["share"] is None or part["share"] <= MORE_THAN_ALL:
@@ -153,7 +205,7 @@ def plain_story(result: dict[str, Any]) -> dict[str, Any]:
         return {
             "headline": f"{metric} did not change in {now}",
             "paragraphs": [{
-                "text": f"{metric} was {_money(result, head['current'])} in {now}, the same as in {then}.",
+                "text": f"{metric} {were(metric)} {_money(result, head['current'])} in {now}, the same as in {then}.",
                 "evidence": [head["evidence"]],
             }],
             "next_steps": [], "written_by": "rules",
@@ -173,19 +225,62 @@ def plain_story(result: dict[str, Any]) -> dict[str, Any]:
             else f", mostly in {where}" if share >= 50
             else f", with the largest part in {where}"
         )
+    own, mix = _own_story(result), _mix_moved(result)
+    searched = result.get("searched") or {}
+    # Nine stations that closed are bigger news than the one their passengers went to.
+    largest = max(
+        ((c, g) for c, g in (searched.get("stopped") or {}).items()
+         if len(g["segments"]) > 1 and g["previous"] > abs((result.get("place") or head)["current"] - (result.get("place") or head)["baseline"])),
+        key=lambda g: g[1]["previous"], default=None,
+    )
+    if mix:
+        title = f"{metric} {verb}{f' {pct}' if pct else ''} in {now}, mostly from a change of mix in {path[0]['label'].lower()}"
+    if own:
+        place = result["place"]
+        moved = "rose" if place["current"] > place["baseline"] else "fell"
+        by = f" {abs(place['change_pct']):.0f}%" if place["change_pct"] is not None else ""
+        title = f"{metric} in {where} {moved}{by} in {now}. The total hides it."
+    if largest:
+        column, gone = largest
+        title = f"{metric} fell to zero in {_how_many(gone['segments'], column)} in {now}"
+    elif not own and _per_day(result):
+        title = f"{metric} {verb}{f' {pct}' if pct else ''} in {now}{_per_day(result)}"
     if result["verdict"] == "noise":
         title = f"{metric} {verb}{f' {pct}' if pct else ''} in {now}, which may be ordinary variation"
 
     paragraphs = [{
         "text": (
-            f"{metric} was {_money(result, head['current'])} in {now}, against "
+            f"{metric} {were(metric)} {_money(result, head['current'])} in {now}, against "
             f"{_money(result, head['baseline'])} in {then}. That is a change of "
             f"{_money(result, head['change'], signed=True)}"
             + (f", or {head['change_pct']:+.1f}%." if pct else ".")
         ),
         "evidence": [head["evidence"]],
     }]
-    if path:
+    if stopped := what_stopped(searched, now):
+        paragraphs.append({"text": stopped, "evidence": [searched["evidence"]]})
+    if own:
+        place = result["place"]
+        paragraphs.append({
+            "text": (
+                f"{where} went from {_money(result, place['baseline'])} to {_money(result, place['current'])}. "
+                f"Its own earlier {scope['grain']}s point to about {_money(result, place['expected'])}."
+            ),
+            "evidence": [(result["drill"] if len(path) > 1 else result["drivers"])[0]["evidence"], place["evidence"]],
+        })
+    elif mix:
+        split = next(d for d in result["drivers"] if d["dimension"] == path[0]["dimension"])
+        paragraphs.append({
+            "text": (
+                f"{mix['segment']} went from {100 * mix['weight']:.0f}% of the records to {100 * mix['weight_now']:.0f}%. "
+                f"Its own average went from {_money(result, mix['baseline'])} to {_money(result, mix['current'])}. "
+                "So this is more about which records there were than about any of them changing."
+            ) if mix["baseline"] is not None and mix["current"] is not None else (
+                f"{mix['segment']} went from {100 * mix['weight']:.0f}% of the records to {100 * mix['weight_now']:.0f}%."
+            ),
+            "evidence": [split["evidence"]],
+        })
+    elif path:
         first = path[0]
         text = _biggest_part(result, first)
         ids = [d["evidence"] for d in result["drivers"] if d["dimension"] == first["dimension"]]
@@ -208,17 +303,32 @@ def plain_story(result: dict[str, Any]) -> dict[str, Any]:
     elif result["drivers"]:
         names = " or ".join(d["label"].lower() for d in result["drivers"][:3])
         paragraphs.append({
-            "text": f"The change is spread out. No single {names} stands out as carrying most of it.",
-            "evidence": [d["evidence"] for d in result["drivers"][:3]],
+            "text": (
+                f"No single {names} is outside its own usual range"
+                + (f", except {one['segment']}, and there one record of {_money(result, one['value'])} on {one['day']} makes the difference"
+                   if (one := searched["one_record"]) else "")
+                + f". {searched['compared']} places were compared."
+                if searched else f"The change is spread out. No single {names} stands out as carrying most of it."
+            ),
+            "evidence": [searched["evidence"], *([one["evidence"]] if one else [])] if searched
+            else [d["evidence"] for d in result["drivers"][:3]],
         })
     parts = result["components"]
-    if parts and head["change"]:
+    if (also := searched.get("also")) and (also["current"] or not searched["stopped"]):  # one that stopped is listed already
+        paragraphs.append({
+            "text": (
+                f"{also['segment']} moved the other way, from {_money(result, also['baseline'])} to "
+                f"{_money(result, also['current'])}. That is outside its own usual range too."
+            ),
+            "evidence": [searched["evidence"]],
+        })
+    if parts and head["change"] and not own and not _per_day(result):  # a shorter month has fewer records anyway
         volume = parts["volume_effect"] / head["change"]
         if volume >= 0.7 or volume <= 0.3:
             fewer = "fewer" if parts["current_records"] < parts["baseline_records"] else "more"
-            was, now = f"{parts['baseline_records']:,.0f}", f"{parts['current_records']:,.0f}"
+            before, after = f"{parts['baseline_records']:,.0f}", f"{parts['current_records']:,.0f}"
             text = (
-                f"The number of records {f'stayed at {now}' if was == now else f'moved from {was} to {now}'}, while the average per record went from "
+                f"The number of records {f'stayed at {after}' if before == after else f'moved from {before} to {after}'}, while the average per record went from "
                 f"{_money(result, parts['baseline_average'])} to {_money(result, parts['current_average'])}. "
             )
             text += f"So this is mainly about {fewer} records." if volume >= 0.7 else \
@@ -247,13 +357,13 @@ def plain_story(result: dict[str, Any]) -> dict[str, Any]:
             "evidence": [c["evidence"] for c in [*counted, *unknown] if c["evidence"]],
         })
 
-    steps = []
+    steps = [f"Ask whether {largest[1]['segments'][0]} and the others closed, or only stopped being recorded."] if largest else []
     if where:
         steps.append(
-            f"Ask what changed for {where} in {scope['current']['phrase']}: "
-            "price, stock, promotion or how it was recorded."
+            f"Ask why {mix['segment']} made up {'more' if mix['weight_now'] > mix['weight'] else 'less'} of the records in {now}."
+            if mix else f"Ask what changed for {where} in {now}, or whether it was recorded differently."
         )
-    if any(c["id"] in ("coverage", "blanks") for c in warned):
+    if any(c["id"] in ("coverage", "blanks", "arrived", "renamed") for c in warned):
         steps.append("Confirm the data for this period arrived in full before acting on it.")
     if any(c["id"] == "variation" for c in warned):
         steps.append(f"Wait for one more {scope['grain']} before treating this as a real change.")
@@ -395,6 +505,7 @@ def _allowed_tables(result: dict[str, Any]) -> list[Table]:
     for split in (*result["drivers"], *result["drill"]):
         for s in split["segments"]:
             percents += [s.get("share"), s.get("share_of_total"), s.get("change_pct")]
+            percents += [100 * s[k] for k in ("weight", "weight_now") if k in s]
             values += [s["contribution"], s["change"]]
     if result["components"]:
         values += [v for k, v in result["components"].items() if k != "evidence"]
@@ -416,9 +527,11 @@ def _parts(result: dict[str, Any]) -> list[Table]:
     """What was worked out here about each part of the business, beside the name of that part."""
     tables = [
         Table(
-            ["part", "before", "now", "change", "contribution", "change_pct", "share_pct", "share_of_total_pct"],
+            ["part", "before", "now", "change", "contribution", "change_pct", "share_pct", "share_of_total_pct",
+             "records_before_pct", "records_now_pct"],
             [[str(s["segment"]), s["baseline"], s["current"], s["change"], s["contribution"], s.get("change_pct"),
-              s.get("share"), s.get("share_of_total")] for s in split["segments"]],
+              s.get("share"), s.get("share_of_total"), *[100 * s[k] if k in s else None for k in ("weight", "weight_now")]]
+             for s in split["segments"]],
             f"by {split['label'].lower()}", derive=False,
         )
         for split in (*result["drivers"], *result["drill"])

@@ -5,6 +5,8 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 
 import { StoryFigure } from '@/components/landing/story-figure'
 import { Tilt } from '@/components/motion'
+import { action } from '@/components/shared/action'
+import { OpenDemo } from '@/components/shared/open-demo'
 import { cn } from '@/lib/utils'
 
 const noop = () => () => {}
@@ -16,6 +18,11 @@ const readNext = () => {
 /** The `?next=` of this page, to hand on to the other sign-in pages. An invitation must survive the detour. */
 export function useNext(): string {
   return useSyncExternalStore(noop, readNext, () => '')
+}
+
+/** Whether someone was sent here because their demo is over. */
+export function useDemoEnded(): boolean {
+  return useSyncExternalStore(noop, () => new URLSearchParams(window.location.search).get('demo') === 'ended', () => false)
 }
 
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink'
@@ -76,9 +83,13 @@ export function AuthPage({
             <h1 ref={heading} tabIndex={takeFocus ? -1 : undefined} className="heading-display text-5xl focus:outline-none sm:text-6xl">{title}</h1>
             <p className="mt-3 leading-relaxed text-ink-mute">{intro}</p>
             {children}
-            <p className="mt-8 border-t border-ink/20 pt-6 text-ink-mute">
-              Just looking? <TextLink href="/example" className="text-ink">Read an example</TextLink>
-            </p>
+            <div className="mt-8 border-t border-ink/20 pt-6">
+              <p className="leading-relaxed text-ink-mute">
+                Just looking? The demo is a made-up shop, and it needs no account. You can also{' '}
+                <TextLink href="/example" className="text-ink">read an example</TextLink>.
+              </p>
+              <OpenDemo className={action('secondary', 'mt-4 min-h-12 w-full text-base')} noteClassName="mt-3" />
+            </div>
           </div>
         </div>
       </main>

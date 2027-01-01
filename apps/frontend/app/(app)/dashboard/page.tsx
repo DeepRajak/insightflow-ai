@@ -15,6 +15,7 @@ import { VerdictStamp } from '@/components/investigation/verdict'
 import { action } from '@/components/shared/action'
 import { WakingNotice } from '@/components/shared/waking'
 import { useAddSample } from '@/hooks/use-datasets'
+import { useCurrentUser } from '@/hooks/use-current-user'
 import { useBriefSeen, useDismissInsight, useSnoozeInsight } from '@/hooks/use-insights'
 import { useBrief, useStartInvestigation } from '@/hooks/use-investigations'
 import { useWorkspace } from '@/hooks/use-workspace'
@@ -71,6 +72,7 @@ function weight(story: BriefStory): string {
 export default function BriefPage() {
   const { data, isLoading, isError, isFetching, refetch } = useBrief()
   const { canManage } = useWorkspace()
+  const { isGuest } = useCurrentUser()
   useBriefSeen(data)
 
   if (isLoading) return <BriefSkeleton />
@@ -94,7 +96,7 @@ export default function BriefPage() {
       <div>
         {/* By id, or the buttons of the next story stay off after the first is put away. */}
         {data.lead ? <Lead key={data.lead.id} lead={data.lead} /> : <Quiet brief={data} checking={isFetching} onCheck={() => refetch()} />}
-        {canManage && data.delivered === false && (
+        {canManage && !isGuest && data.delivered === false && (
           <Link href="/settings/delivery" className={action('quiet', 'mt-3')}>Get this by email or Slack</Link>
         )}
       </div>

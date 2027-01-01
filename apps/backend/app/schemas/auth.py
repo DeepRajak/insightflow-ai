@@ -57,6 +57,10 @@ class RegisterRequest(BaseModel):
     password: NewPassword
 
 
+class KeepRequest(RegisterRequest):
+    """What turns a demo into an account."""
+
+
 class LoginRequest(BaseModel):
     email: Email
     password: str
@@ -78,6 +82,7 @@ class UserResponse(BaseModel):
     created_at: datetime
     has_password: bool
     email_verified: bool
+    ends_at: datetime | None = None  # only for a demo: when it is deleted with everything in it
 
 
 class OptionsResponse(BaseModel):

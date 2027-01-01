@@ -33,7 +33,7 @@ export const WEST_PRODUCTS: Part[] = [
 export const CHECKS = [
   { stamp: ["7 of 7", "days"], label: "Is the week finished?", result: "Yes, all 7 days are in" },
   { stamp: ["Outside", "normal"], label: "Is this normal movement?", result: "Unlikely, 29,025 was expected" },
-  { stamp: ["No single", "order"], label: "Is it one large order?", result: "No, still down 3,370 without it" },
+  { stamp: ["No single", "order"], label: "Is it one large order?", result: "No, still down 3,651 without it" },
   { stamp: ["Nothing", "missing"], label: "Is any data missing?", result: "No sign of it" },
 ]
 /** How many of all the checks came back clean, as the receipt prints it. The sample is too short for the eighth. */

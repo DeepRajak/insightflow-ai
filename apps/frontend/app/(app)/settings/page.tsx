@@ -20,15 +20,21 @@ import { LoadError } from '@/components/shared/load-error'
 import { useCurrentUser } from '@/hooks/use-current-user'
 import { api, ApiError, setTokens, type User } from '@/lib/api'
 import { DeleteAccount } from './delete-account'
+import { DeleteDemo, KeepDemo } from './keep-demo'
 
 const sentence = (e: unknown) => (e instanceof ApiError ? e.message : 'That did not work. Try again.')
 
 export default function AccountPage() {
-  const { user, error, refetch } = useCurrentUser()
+  const { user, isGuest, error, refetch } = useCurrentUser()
   return (
     <div className="space-y-14">
-      <PageHead title="Account"><Usage /></PageHead>
-      {user ? (
+      <PageHead title={isGuest ? 'Keep this demo' : 'Account'}><Usage /></PageHead>
+      {user && isGuest ? (
+        <>
+          <KeepDemo user={user} />
+          <DeleteDemo user={user} />
+        </>
+      ) : user ? (
         <>
           <Details user={user} />
           <Password user={user} />
@@ -123,6 +129,8 @@ function Password({ user }: { user: User }) {
       setOpen(false)
       setViaGoogle(false)
       toast.success('Password saved. Your other devices are signed out.')
+      // Stays until it is closed: it says that API keys ended.
+      if (tokens.notice) toast.warning(tokens.notice, { duration: Infinity, closeButton: true })
     },
     // Too long since Google. Ask for the current one after all.
     onError: (e) => viaGoogle && e instanceof ApiError && e.status === 400 && setViaGoogle(false),
@@ -146,7 +154,7 @@ function Password({ user }: { user: User }) {
       title="Password"
       note={
         user.has_password
-          ? 'Changing it signs you out everywhere else.'
+          ? 'Changing it signs you out everywhere else, and ends your API keys.'
           : 'You sign in with Google. With a password you can also sign in with your email.'
       }
     >

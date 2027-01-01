@@ -7,9 +7,11 @@ import { action } from '@/components/shared/action'
 import { CopyField } from '@/components/shared/copy-field'
 import { FIELD, PANEL } from '@/components/shared/field'
 import { FormError, SubmitButton } from '@/components/shared/form-field'
+import { NeedsAccount } from '@/components/shared/needs-account'
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
 } from '@/components/ui/dialog'
+import { useCurrentUser } from '@/hooks/use-current-user'
 import { useShareDashboard } from '@/hooks/use-dashboards'
 import { ApiError, type DashboardListItem } from '@/lib/api'
 import { longDay } from './dates'
@@ -27,6 +29,7 @@ export function ShareDialog({
   children: React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  const { isGuest } = useCurrentUser()
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
@@ -38,7 +41,13 @@ export function ShareDialog({
             else in the workspace opens.
           </DialogDescription>
         </DialogHeader>
-        {board.is_public && board.public_slug ? <Shared board={board} /> : <NotShared board={board} flush={flush} />}
+        {isGuest ? (
+          <NeedsAccount to="make a public link" />
+        ) : board.is_public && board.public_slug ? (
+          <Shared board={board} />
+        ) : (
+          <NotShared board={board} flush={flush} />
+        )}
       </DialogContent>
     </Dialog>
   )

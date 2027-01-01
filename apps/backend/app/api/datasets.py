@@ -19,10 +19,11 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.api.common import after_answer
 from app.config import settings
 from app.database.session import get_db
 from app.dependencies import get_current_user, get_current_workspace
@@ -64,6 +65,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 PREVIEW_TIMEOUT_S = 20
+MOST_DATASETS = 20  # in one workspace. Storage is limited too: with MAX_UPLOAD_MB at 10 these are at most 200 MB of files
 _STILL_LOADING = "This dataset is still being analysed. Try again in a minute."
 
 
@@ -74,9 +76,51 @@ async def _find(db: AsyncSession, dataset_id: uuid.UUID, workspace: Workspace) -
     return ds
 
 
-def _queue_first_load(bg: BackgroundTasks, ds: Dataset) -> None:
-    eda_worker.claim(str(ds.id))
-    bg.add_task(run_eda_pipeline_impl, str(ds.id))
+async def _room_for_one(db: AsyncSession, workspace: Workspace) -> None:
+    there = await db.scalar(select(func.count(Dataset.id)).where(Dataset.workspace_id == workspace.id))
+    if there and there >= MOST_DATASETS:
+        raise HTTPException(409, (
+            f"This workspace has {there} datasets, and {MOST_DATASETS} is the most it can hold. "
+            "Delete one you no longer need, then add this one."
+        ))
+
+
+async def _add(
+    db: AsyncSession, bg: BackgroundTasks, user: User, workspace: Workspace, dataset: Dataset, **detail: str
+) -> Dataset:
+    """Save a new dataset and queue its first load. Its file goes when it cannot be saved."""
+    try:
+        # Locked, so that two at once cannot both take the last place.
+        await db.execute(select(Workspace.id).where(Workspace.id == workspace.id).with_for_update())
+        await _room_for_one(db, workspace)
+        db.add(dataset)
+        audit.record(db, workspace.id, user, "dataset.added", dataset.name, thing=dataset, **detail)
+        await db.commit()
+    except BaseException:
+        await _discard_unowned(db, dataset.file_path)
+        raise
+    await db.refresh(dataset)
+    eda_worker.claim(str(dataset.id))
+    after_answer(bg, db, run_eda_pipeline_impl, str(dataset.id))
+    return dataset
+
+
+async def _discard_unowned(db: AsyncSession, key: str | None) -> None:
+    """Delete a file that no dataset came to own, or it would stay for ever.
+
+    After a commit that failed on the way, only the database knows whether it was saved. When it cannot
+    be asked the file stays: a row without its file is worse than a file without its row.
+    """
+    if not key:
+        return
+    try:
+        await db.rollback()
+        owned = await db.scalar(select(Dataset.id).where(Dataset.file_path == key).limit(1))
+    except Exception as exc:
+        logger.warning("Maybe left behind in storage: %s (%s)", key, type(exc).__name__)
+        return
+    if not owned:
+        await query_service.discard(key)
 
 
 @contextlib.asynccontextmanager
@@ -94,7 +138,7 @@ async def _loading_again(bg: BackgroundTasks, db: AsyncSession, ds: Dataset) -> 
             await db.rollback()
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Dataset not found") from exc
         raise
-    bg.add_task(run_eda_pipeline_impl, dataset_id)
+    after_answer(bg, db, run_eda_pipeline_impl, dataset_id)
 
 
 def _mark_pending(ds: Dataset) -> None:
@@ -115,24 +159,19 @@ async def upload_dataset(
     workspace: Workspace = Depends(get_current_workspace),
     db: AsyncSession = Depends(get_db),
 ) -> DatasetUploadResponse:
+    await _room_for_one(db, workspace)
+    await db.commit()  # lets go of the connection while the file is on its way to storage
     body, suffix = await _read_upload(file)
     s3_key = await storage_service.upload_bytes(body, file.filename or "", workspace.id)
 
-    dataset = Dataset(
+    dataset = await _add(db, bg, user, workspace, Dataset(
         workspace_id=workspace.id,
         user_id=user.id,
         name=(name or file.filename or "Untitled")[:255],
         source_type=suffix.lstrip("."),
         file_path=s3_key,
         eda_status="pending",
-    )
-    db.add(dataset)
-    audit.record(db, workspace.id, user, "dataset.added", dataset.name, source=dataset.source_type, thing=dataset)
-    await db.commit()
-    await db.refresh(dataset)
-
-    _queue_first_load(bg, dataset)
-
+    ), source=suffix.lstrip("."))
     return DatasetUploadResponse(
         dataset_id=dataset.id,
         status="processing",
@@ -171,16 +210,13 @@ async def add_sample_dataset(
         sample_data.build(datetime.now(UTC).date()).write_parquet(buffer)
         return buffer.getvalue()
 
+    await _room_for_one(db, workspace)
+    await db.commit()
     key = await storage_service.upload_bytes(await asyncio.to_thread(build), sample_data.FILE_NAME, workspace.id)
-    dataset = Dataset(
+    dataset = await _add(db, bg, user, workspace, Dataset(
         workspace_id=workspace.id, user_id=user.id, name=sample_data.NAME,
         source_type="parquet", file_path=key, eda_status="pending",
-    )
-    db.add(dataset)
-    audit.record(db, workspace.id, user, "dataset.added", dataset.name, source="sample", thing=dataset)
-    await db.commit()
-    await db.refresh(dataset)
-    _queue_first_load(bg, dataset)
+    ), source="sample")
     return DatasetUploadResponse(
         dataset_id=dataset.id, status="processing", message="Sample data added; analysis in progress."
     )
@@ -329,7 +365,7 @@ async def connect_database(
 ) -> DatasetUploadResponse:
     cfg_dict = payload.model_dump()
     encrypted = encrypt(json.dumps(cfg_dict))
-    dataset = Dataset(
+    dataset = await _add(db, bg, user, workspace, Dataset(
         workspace_id=workspace.id,
         user_id=user.id,
         name=payload.name,
@@ -337,12 +373,7 @@ async def connect_database(
         connection={"_encrypted": encrypted, "table": payload.table},
         eda_status="pending",
         refresh_cadence="daily",
-    )
-    db.add(dataset)
-    audit.record(db, workspace.id, user, "dataset.added", dataset.name, source=payload.source_type, table=payload.table, thing=dataset)
-    await db.commit()
-    await db.refresh(dataset)
-    _queue_first_load(bg, dataset)
+    ), source=payload.source_type, table=payload.table)
     return DatasetUploadResponse(dataset_id=dataset.id, status="processing")
 
 
@@ -374,7 +405,7 @@ async def connect_api(
     db: AsyncSession = Depends(get_db),
 ) -> DatasetUploadResponse:
     encrypted = encrypt(json.dumps(payload.model_dump()))
-    dataset = Dataset(
+    dataset = await _add(db, bg, user, workspace, Dataset(
         workspace_id=workspace.id,
         user_id=user.id,
         name=payload.name,
@@ -382,12 +413,7 @@ async def connect_api(
         connection={"_encrypted": encrypted},
         eda_status="pending",
         refresh_cadence="daily",
-    )
-    db.add(dataset)
-    audit.record(db, workspace.id, user, "dataset.added", dataset.name, source="api", thing=dataset)
-    await db.commit()
-    await db.refresh(dataset)
-    _queue_first_load(bg, dataset)
+    ), source="api")
     return DatasetUploadResponse(dataset_id=dataset.id, status="processing")
 
 
@@ -496,6 +522,7 @@ async def replace_file(
     if not ds.file_path:
         raise HTTPException(409, "This dataset is a live connection. Reload it instead.")
     async with _loading_again(bg, db, ds):
+        await db.commit()  # lets go of the connection: reading the new file can wait behind a load
         body, suffix = await _read_upload(file)
         new_key = await storage_service.upload_bytes(body, file.filename or "", workspace.id)
         try:
@@ -504,8 +531,8 @@ async def replace_file(
             _mark_pending(ds)
             audit.record(db, workspace.id, user, "dataset.replaced", ds.name, file=file.filename, thing=ds)
             await db.commit()
-        except (HTTPException, StaleDataError):
-            await query_service.discard(new_key)
+        except BaseException:
+            await _discard_unowned(db, new_key)
             raise
         query_service.evict_dataset(str(dataset_id))
         await query_service.discard(old_key)
@@ -599,10 +626,14 @@ async def set_privacy(
     if missing:
         raise HTTPException(400, f"There is no column called {missing[0]}.")
     async with _loading_again(bg, db, ds):
-        marks = dict(ds.sensitive_columns or {})
+        marks, now = dict(ds.sensitive_columns or {}), datetime.now(UTC).isoformat()
         for name, hide in payload.hidden.items():
-            marks[name] = {"kind": marks.get(name, {}).get("kind", "other"), "source": "person", "hidden": hide}
+            marks[name] = {
+                "kind": marks.get(name, {}).get("kind", "other"), "source": "person", "hidden": hide,
+                "changed_at": now,  # until a load after this has finished, a failed one opens nothing. See recovery.py
+            }
         ds.sensitive_columns = marks
+        ds.ai_summary = None  # it may quote what is hidden now
         # What is already public has to go too, or hiding a column would only seem to work.
         links_closed = await share_service.close_links_showing(db, ds, {n for n, hide in payload.hidden.items() if hide})
         audit.record(

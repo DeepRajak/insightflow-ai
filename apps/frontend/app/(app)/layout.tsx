@@ -26,6 +26,7 @@ import { openWorkspace, useWorkspace } from '@/hooks/use-workspace'
 import { useNewFindings } from '@/hooks/use-insights'
 import { cn } from '@/lib/utils'
 import { WakingNotice } from '@/components/shared/waking'
+import { DemoLine } from './demo-line'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -67,7 +68,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter()
   const queryClient = useQueryClient()
   const pathname = usePathname()
-  const { user, isLoading } = useCurrentUser()
+  const { user, isLoading, isGuest } = useCurrentUser()
   const { all: workspaces, current } = useWorkspace()
   const found = useNewFindings()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -137,8 +138,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     signOut()
     // The next person on this browser must not see cached data.
     queryClient.clear()
-    router.replace('/login')
+    router.replace(isGuest ? '/' : '/login')
   }
+  const leaveLabel = isGuest ? 'Leave the demo' : 'Sign out'
+  // The address of a demo is made up, so nobody needs to see it.
+  const signedInLine = isGuest ? 'Demo, without an account' : user?.email
 
   const initials = (user?.name || user?.email || '?')
     .split(/[\s@]/)
@@ -201,7 +205,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64 rounded-none border-ink bg-paper-card shadow-[4px_4px_0_#0A0A0A]">
-                  <DropdownMenuLabel className="truncate text-sm font-normal text-ink-mute">{user?.email ?? 'Account'}</DropdownMenuLabel>
+                  <DropdownMenuLabel className="truncate text-sm font-normal text-ink-mute">{signedInLine ?? 'Account'}</DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   {workspaces.length > 1 && (
                     <>
@@ -222,7 +226,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={leave} className="py-2.5">
-                    <LogOut className="h-4 w-4" aria-hidden /> Sign out
+                    <LogOut className="h-4 w-4" aria-hidden /> {leaveLabel}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -286,9 +290,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 </label>
               )}
               <button type="button" onClick={leave} className={cn('flex items-center gap-3 border-l-4 border-l-transparent px-3 py-3 text-left', FOCUS)}>
-                <LogOut className="h-4 w-4" aria-hidden /> Sign out
+                <LogOut className="h-4 w-4" aria-hidden /> {leaveLabel}
               </button>
-              {user && <p className="truncate border-t border-ink/10 px-4 pb-1 pt-3 text-sm text-ink-mute">{user.email}</p>}
+              {user && <p className="truncate border-t border-ink/10 px-4 pb-1 pt-3 text-sm text-ink-mute">{signedInLine}</p>}
             </div>
           </nav>
         )}
@@ -298,6 +302,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <WakingNotice pending={isLoading} className="border-b border-ink/20 bg-paper-card px-6 py-2 text-center text-ink" />
         </div>
       </header>
+      <DemoLine />
 
       {/* A full screen tall, so the footer stays out of sight while a page is still loading. */}
       <main id="main-content" tabIndex={-1} className="container min-h-screen scroll-mt-20 py-8 outline-none md:py-12">

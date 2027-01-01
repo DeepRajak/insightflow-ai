@@ -11,6 +11,8 @@ import { CopyField } from '@/components/shared/copy-field'
 import { DeleteDialog } from '@/components/shared/delete-dialog'
 import { focusField, FormError, readForm, SubmitButton, TextField } from '@/components/shared/form-field'
 import { LoadError } from '@/components/shared/load-error'
+import { NeedsAccount } from '@/components/shared/needs-account'
+import { useCurrentUser } from '@/hooks/use-current-user'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { api, API_URL, ApiError } from '@/lib/api'
 import { relativeTime } from '@/lib/utils'
@@ -23,15 +25,20 @@ const sentence = (e: unknown) => (e instanceof ApiError ? e.message : 'That did 
 
 export function Assistants() {
   const [made, setMade] = useState<NewKey | null>(null)
+  const { isGuest } = useCurrentUser()
   return (
     <div className="space-y-14">
       <PageHead title="Claude and MCP">
         InsightFlow is an MCP server. Claude, or any client that speaks MCP over HTTP, can read your Brief, ask questions and
         run investigations. It gets the same checks and receipts you do, and it cannot change your data.
       </PageHead>
-      <Create made={made} onMade={setMade} />
+      {isGuest ? (
+        <Block title="1. Create a key"><NeedsAccount to="make an API key" /></Block>
+      ) : (
+        <Create made={made} onMade={setMade} />
+      )}
       <Setup plaintext={made?.plaintext} />
-      <Keys />
+      {!isGuest && <Keys />}
     </div>
   )
 }

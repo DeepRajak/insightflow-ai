@@ -22,7 +22,7 @@ import { useSignIn, useSkipWhenSignedIn } from '../use-sign-in'
 type Errors = Partial<Record<'name' | 'email' | 'password', string | null>>
 
 export function RegisterForm() {
-  useSkipWhenSignedIn()
+  useSkipWhenSignedIn('keep')
   const next = useNext()
   const { signIn, pending, clear, formProblem, waiting, google } = useSignIn()
   const [errors, setErrors] = useState<Errors>({})

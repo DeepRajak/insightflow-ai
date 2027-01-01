@@ -18,6 +18,14 @@ export function parseTime(iso: string): Date {
   return new Date(/T/.test(iso) && !/(Z|[+-]\d\d:?\d\d)$/.test(iso) ? `${iso}Z` : iso)
 }
 
+/** "tomorrow at 14:30", for the end of a demo. It is never more than a day away. */
+export function demoEnds(iso: string | null | undefined): string {
+  if (!iso) return "after a day"
+  const end = parseTime(iso)
+  const day = end.toDateString() === new Date().toDateString() ? "today" : "tomorrow"
+  return `${day} at ${end.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
+}
+
 export function relativeTime(iso: string | null | undefined): string {
   if (!iso) return ""
   const then = parseTime(iso)

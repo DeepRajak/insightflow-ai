@@ -6,13 +6,13 @@ from datetime import UTC, datetime, timedelta
 
 import polars as pl
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.config import settings
 from app.models.query import Query
-from app.services import dashboard_service, query_service
+from app.services import dashboard_service, query_service, stored_answers
 from app.services.ai import budget
-from app.services.ai.service import run_ai_query
+from app.services.ai.service import finish_wording, run_ai_query
 from tests.data.shop import shop_frame
 from tests.test_api.test_team import person  # noqa: F401
 from tests.test_services.test_answers import RICH, plan
@@ -62,7 +62,7 @@ async def test_usage(client, shop, fake_ai):
     fake_ai.replies = [plan()]
     await client.post("/api/queries/ai", json={"dataset_id": str(shop.id), "question": "Revenue by region?"})
     after = (await client.get("/api/queries/usage")).json()
-    assert after["used"] == before["used"] + 1 and after["limit"] == settings.WORKSPACE_DAILY_AI_CEILING
+    assert after["used"] == before["used"] + 1 and after["limit"] == settings.UNCONFIRMED_DAILY_AI_CEILING
     assert datetime.fromisoformat(after["resets_at"]) == budget.resets_at()
 
 
@@ -153,7 +153,6 @@ async def test_history_does_not_load_results(client, shop, db, test_user, test_e
     seen = []
     event.listen(test_engine.sync_engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
     assert len((await client.get(f"/api/queries?dataset_id={shop.id}")).json()) == 1
-    assert (await client.post(f"/api/queries/{q.id}/pin")).json()["is_pinned"]
     assert (await client.post(f"/api/queries/{q.id}/verify")).json()["is_verified"]
     assert not [s for s in seen if "result_data" in s]
 
@@ -185,3 +184,141 @@ async def test_a_new_draft_that_fails_keeps_the_old_definitions(client, shop, mo
     assert (await client.get(url)).json() == before
     redone = await client.post(f"{url}/autogenerate")
     assert redone.status_code == 200 and redone.json()
+
+
+async def test_confirming_twice_is_the_same_as_once(client, shop, db, test_user, person):  # noqa: F811
+    from app.models import AuditEvent
+
+    q = Query(dataset_id=shop.id, user_id=test_user.id, type="ai", input_text="Total?", generated_sql="SELECT 1")
+    db.add(q)
+    await db.commit()
+    url = f"/api/queries/{q.id}/verify"
+    sam = await person("Sam", "editor")
+
+    async def verified(ask, **body) -> bool:
+        return (await ask("POST", url, **body)).json()["is_verified"]
+
+    assert await verified(client.request)  # a page from before the body was sent
+    assert await verified(sam, json={"verified": True})
+    await db.refresh(q)
+    assert q.verified_by == test_user.id
+    assert not await verified(client.request, json={"verified": False})
+    assert not await verified(sam, json={"verified": False})
+    await db.refresh(q)
+    assert q.verified_at is None and q.verified_by is None
+    logged = await db.scalars(select(AuditEvent.action).where(AuditEvent.action.like("query.%verified")))
+    assert sorted(logged) == ["query.unverified", "query.verified"]
+
+
+# ── What is kept ──────────────────────────────────────────────────────
+
+
+async def _count(db, **of) -> int:
+    return await db.scalar(select(func.count()).select_from(Query).filter_by(**of))
+
+
+async def test_a_typed_query_is_kept_without_its_rows_and_a_dashboard_runs_it(client, shop, db):
+    sql = "SELECT region, SUM(revenue) AS revenue FROM data GROUP BY 1 ORDER BY 1"
+    answer = (await client.post("/api/queries/sql", json={"dataset_id": str(shop.id), "sql": sql})).json()
+    rows = answer["result_data"]["rows"]
+    assert len(rows) == 4
+    q = await db.get(Query, uuid.UUID(answer["query_id"]))
+    assert q.result_data == {"columns": ["region", "revenue"]}
+    board = (await client.post("/api/dashboards", json={"name": "Shop"})).json()["id"]
+    await client.post(f"/api/dashboards/{board}/charts", json={"query_id": answer["query_id"]})
+    for _ in range(2):
+        shown = (await client.get(f"/api/dashboards/{board}")).json()["widgets"][0]
+        assert shown["result_data"]["rows"] == rows
+    await db.refresh(q)
+    assert q.result_data["current"]["rows"] == rows  # run once
+
+
+async def _asked(db, shop, number, **attrs):
+    """Questions a minute apart, newest first."""
+    now = datetime.now(UTC)
+    made = [
+        Query(**{
+            "dataset_id": shop.id, "user_id": shop.user_id, "type": "sql", "input_text": "SELECT 1", "generated_sql": "SELECT 1",
+            "result_data": {"columns": ["a"], "rows": [[1]]}, "created_at": now - timedelta(minutes=i + 1), **attrs,
+        })
+        for i in range(number)
+    ]
+    db.add_all(made)
+    await db.commit()
+    return [q.id for q in made]
+
+
+async def test_only_the_newest_typed_queries_are_kept(client, shop, db, monkeypatch):
+    monkeypatch.setattr(stored_answers, "SQL_KEPT", 3)
+    ids = await _asked(db, shop, 6)
+    asked_ai = await _asked(db, shop, 6, type="ai")
+    board = (await client.post("/api/dashboards", json={"name": "Shop"})).json()["id"]
+    await client.post(f"/api/dashboards/{board}/charts", json={"query_id": str(ids[4])})
+    res = await client.post("/api/queries/sql", json={"dataset_id": str(shop.id), "sql": "SELECT 2 AS b"})
+    left = set(await db.scalars(select(Query.id).where(Query.type == "sql")))
+    assert left == {uuid.UUID(res.json()["query_id"]), *ids[:2], ids[4]}  # the last one is on a dashboard
+    assert await _count(db, type="ai") == len(asked_ai)
+
+
+async def test_older_answers_lose_their_rows_and_nothing_else(client, shop, db, fake_ai, monkeypatch):
+    monkeypatch.setattr(stored_answers, "ROWS_KEPT", 2)
+    ids = await _asked(db, shop, 4, type="ai", input_text="Total?", ai_insight="One.", evidence={"rows_returned": 1})
+    board = (await client.post("/api/dashboards", json={"name": "Shop"})).json()["id"]
+    await client.post(f"/api/dashboards/{board}/charts", json={"query_id": str(ids[3])})
+    fake_ai.replies = [plan()]
+    await client.post("/api/queries/ai", json={"dataset_id": str(shop.id), "question": "Revenue by region?"})
+
+    async def stored(i):
+        return await db.scalar(select(Query.result_data).where(Query.id == ids[i]))
+
+    assert [await stored(i) for i in (0, 1, 2)] == [{"columns": ["a"], "rows": [[1]]}, {"columns": ["a"]}, {"columns": ["a"]}]
+    assert (await stored(3))["rows"] == [[1]]
+    mine = (await client.get(f"/api/queries/mine?dataset_id={shop.id}")).json()
+    assert [q["result_data"].get("left_out", False) for q in mine] == [False, True, True, False, False]
+    assert {q["insight"] for q in mine[:4]} == {"One."}
+
+
+async def test_an_answer_that_lost_its_rows_is_not_given_again(client, shop, db, fake_ai):
+    fake_ai.replies = [plan(), plan()]
+    ask = {"dataset_id": str(shop.id), "question": "Revenue by region?"}
+    first = (await client.post("/api/queries/ai", json=ask)).json()
+    # SQLite stores whole seconds, and the dataset was loaded in this one.
+    await db.execute(update(Query).values(created_at=datetime.now(UTC) + timedelta(seconds=5)))
+    await db.commit()
+    assert (await client.post("/api/queries/ai", json=ask)).json()["cache_hit"]
+    await db.execute(update(Query).values(result_data={"columns": ["region", "revenue"]}))
+    await db.commit()
+    again = (await client.post("/api/queries/ai", json=ask)).json()
+    assert not again["cache_hit"] and again["result_data"] == first["result_data"]
+
+
+# ── Waiting ───────────────────────────────────────────────────────────
+
+
+async def test_a_query_that_cannot_have_its_turn_is_a_429(client, shop, monkeypatch):
+    async def busy(*args, **kwargs):
+        raise query_service.Busy("Other queries are still running.")
+
+    monkeypatch.setattr(query_service, "run_sql", busy)
+    res = await client.post("/api/queries/sql", json={"dataset_id": str(shop.id), "sql": "SELECT 1"})
+    assert res.status_code == 429 and res.headers["retry-after"] == "5" and "still running" in res.json()["detail"]
+
+
+async def test_no_transaction_is_open_while_the_model_writes(db, test_user, shop, fake_ai, monkeypatch):
+    """On the real database each one holds a connection, and there are twenty."""
+    open_, real = [], fake_ai.complete
+
+    async def complete(req):
+        open_.append(db.in_transaction())
+        return await real(req)
+
+    monkeypatch.setattr(fake_ai, "complete", complete)
+    fake_ai.replies = [plan(RICH), "Four regions sold similar amounts.", "The same, checked."]
+    answer = await run_ai_query(
+        db=db, user=test_user, dataset=shop, question="Revenue by region?", conversation_history=[], staged=True
+    )
+    await finish_wording(db, shop, answer.query_id)
+    await db.execute(update(Query).values(verified_at=datetime.now(UTC)))
+    await db.commit()
+    await run_ai_query(db=db, user=test_user, dataset=shop, question="Revenue by region?", conversation_history=[])
+    assert open_ == [False, False, False]

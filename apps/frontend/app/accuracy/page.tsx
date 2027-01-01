@@ -29,7 +29,7 @@ export default function AccuracyPage() {
         <section className="mt-16 flex flex-wrap items-center justify-between gap-x-10 gap-y-6 border-t border-ink pt-10 md:mt-24">
           <h2 className="heading-display max-w-[18ch] text-4xl md:text-5xl">Read what it writes when it finds something.</h2>
           <div className="flex flex-wrap gap-3">
-            <ActionLink href="/example">Read an example</ActionLink>
+            <ActionLink href="/example/chicago">See it on real data</ActionLink>
             <ActionLink href="/register" tone="outline">Try it on your own file</ActionLink>
           </div>
         </section>

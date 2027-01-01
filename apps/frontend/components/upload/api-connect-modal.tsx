@@ -96,7 +96,8 @@ export function ApiConnectModal({ onCreated, children }: { onCreated: (datasetId
         <DialogHeader>
           <DialogTitle className="heading-display text-3xl">Connect a web address</DialogTitle>
           <DialogDescription className="text-base text-ink-mute">
-            It reads JSON or CSV, and looks at the address again every day. You can change how often afterwards.
+            It reads JSON or CSV, and looks at the address again once a day, the next time the site is in use. You can change
+            how often afterwards.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
