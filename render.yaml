@@ -8,6 +8,11 @@ services:
     # Free tier — sleeps after 15 min idle; wakes on first request (~45s cold start)
     plan: free
 
+    # Where the database is. Every question to it is a round trip, and a page needs several, so a server on
+    # the other side of an ocean makes each page a second or more slower. Render cannot move a service that
+    # exists: this only counts for a new one. docs/DEPLOYMENT.md, section 2.5, has the steps.
+    region: singapore
+
     # Set all secrets in the Render dashboard (Settings → Environment).
     # Values marked `sync: false` must be added manually.
     envVars:
@@ -57,7 +62,11 @@ services:
       - key: ANTHROPIC_API_KEY
         value: ""
 
-      # ── Cron ─────────────────────────────────────────────────
+      # ── Scheduled checks ─────────────────────────────────────
+      # The server does these itself while it is awake. The secret is for a scheduler outside, which is
+      # optional, but the server does not start in production without one.
+      - key: IN_PROCESS_SCHEDULE
+        value: "true"
       - key: CRON_HMAC_SECRET
         sync: false
 
@@ -89,5 +98,11 @@ services:
         value: "200"
       - key: APP_DAILY_AI_CEILING
         value: "1000"
+      - key: UNCONFIRMED_DAILY_AI_CEILING
+        value: "20"     # for a demo, or an account whose address nobody has confirmed
+      - key: UNCONFIRMED_SHARE
+        value: "0.6"    # the part of APP_DAILY_AI_CEILING those may use together
+      - key: MAX_GUESTS
+        value: "40"     # demos at the same time. Each is deleted after a day
       - key: AI_CALLS_PER_MINUTE
         value: "15"

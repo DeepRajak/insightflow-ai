@@ -15,7 +15,8 @@ _TYPES: dict[type, Any] = {
     bool: pl.Boolean, int: pl.Int64, float: pl.Float64, str: pl.Utf8,
     dt.datetime: pl.Datetime("us"), dt.date: pl.Date, dt.time: pl.Time,
 }
-_FIRST_ROWS = 20  # until these show how wide a row is
+_MOST_ROWS = 5_000
+_GROWTH = 10  # the first row can be empty and the next ones long, so a batch is never far larger than the last
 _BATCH_BYTES = 4_000_000
 
 
@@ -65,7 +66,7 @@ def fetch(cursor: Any, columns: list[str], limit: int) -> pl.DataFrame:
     file_limits.check_cells(0, len(columns))
     frames: list[pl.DataFrame] = []
     count = size = 0
-    batch = _FIRST_ROWS
+    batch = 1  # until it shows how wide a row is: one can hold many megabytes
     while count < limit:
         rows = cursor.fetchmany(min(batch, limit - count))
         if not rows:
@@ -75,7 +76,8 @@ def fetch(cursor: Any, columns: list[str], limit: int) -> pl.DataFrame:
         count += len(rows)
         size += frame.estimated_size()
         file_limits.check_unpacked(size, "Connect a view with fewer rows, or without the long text.")
-        batch = max(_FIRST_ROWS, min(5_000, int(_BATCH_BYTES * count // max(size, 1))))
+        width = max(size / count, frame.estimated_size() / len(rows), 1)
+        batch = max(1, min(_MOST_ROWS, batch * _GROWTH, int(_BATCH_BYTES / width)))
     return _stack(frames) if frames else rows_to_frame([], columns)
 
 

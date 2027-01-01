@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.common import in_utc, ready_dataset
+from app.api.common import after_answer, in_utc, ready_dataset
 from app.database.session import get_db
 from app.dependencies import get_current_user, get_current_workspace
 from app.middleware.rate_limit import limiter
@@ -19,6 +19,7 @@ from app.models.insight import Insight
 from app.models.user import User, Workspace
 from app.schemas.insight import InsightResponse
 from app.services.brief_service import active_insights, linked_investigations
+from app.utils.scan_lock import one_scan
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +137,7 @@ async def run_now(
     from app.services.insights_service import scan_dataset
 
     async def _runner() -> None:
-        async with AsyncSessionLocal() as fresh_db:
+        async with one_scan(dataset_id), AsyncSessionLocal() as fresh_db:
             fresh_ds = await fresh_db.get(Dataset, dataset_id)
             if not fresh_ds:
                 return
@@ -145,5 +146,5 @@ async def run_now(
             except Exception:
                 logger.exception("Scan of dataset %s failed", dataset_id)
 
-    bg.add_task(_runner)
+    after_answer(bg, db, _runner)
     return {"status": "queued", "dataset_id": str(dataset_id)}

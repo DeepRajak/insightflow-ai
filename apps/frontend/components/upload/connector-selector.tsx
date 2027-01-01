@@ -3,13 +3,15 @@
 import { Database, Globe } from 'lucide-react'
 import type { ComponentPropsWithRef } from 'react'
 
+import { NeedsAccount } from '@/components/shared/needs-account'
+import { useCurrentUser } from '@/hooks/use-current-user'
 import { cn } from '@/lib/utils'
 
 import { ApiConnectModal } from './api-connect-modal'
 import { DatabaseConnectModal } from './database-connect-modal'
 import { Dropzone } from './dropzone'
 
-/** Every way to add data: a file, or a source that is read again on a schedule. */
+/** Every way to add data: a file, or a source that is read again when it is due. */
 export function ConnectorSelector({ onCreated }: { onCreated: (datasetId: string) => void }) {
   return (
     <div className="grid gap-x-10 gap-y-8 lg:grid-cols-2">
@@ -20,7 +22,6 @@ export function ConnectorSelector({ onCreated }: { onCreated: (datasetId: string
       <div>
         <h3 className="heading-display mb-4 text-2xl">Connect a source</h3>
         <Sources onCreated={onCreated} />
-        <p className="mt-3 text-sm text-ink-mute">A source is read again every day. You can change that afterwards.</p>
       </div>
     </div>
   )
@@ -28,6 +29,8 @@ export function ConnectorSelector({ onCreated }: { onCreated: (datasetId: string
 
 /** A button for each kind of source, each with its own dialog. */
 export function Sources({ onCreated, className }: { onCreated: (datasetId: string) => void; className?: string }) {
+  const { isGuest } = useCurrentUser()
+  if (isGuest) return <NeedsAccount to="connect a database or a web address" />
   return (
     <div className={cn('grid gap-3', className)}>
       <DatabaseConnectModal source="postgres" onCreated={onCreated}>
@@ -39,6 +42,9 @@ export function Sources({ onCreated, className }: { onCreated: (datasetId: strin
       <ApiConnectModal onCreated={onCreated}>
         <Source icon={Globe} name="Web address" note="JSON or CSV, such as a published Google Sheet" />
       </ApiConnectModal>
+      <p className="col-span-full text-sm text-ink-mute">
+        A source is read again once a day, the next time the site is in use. You can change that afterwards.
+      </p>
     </div>
   )
 }

@@ -28,7 +28,8 @@ flowchart TB
   end
   site -->|JSON over HTTPS| routes --> services
   assistant[Claude, Cursor and others] -->|MCP| routes
-  cron[Any scheduler, none set up now] -->|signed request| routes
+  clock[Its own clock, while it is awake] --> lanes
+  cron[A scheduler outside, optional] -->|signed request| routes
   services --> lanes --> duck
   services --> duck
   services --> pg[(Postgres)]
@@ -66,8 +67,8 @@ Code: `services/pipeline.py`, `etl_service.py`, `cleaning_service.py`, `privacy.
 ```mermaid
 flowchart LR
   a[Pick measure<br/>and period] --> b[Measure the change]
-  b --> c[Split it by every<br/>column that can split it]
-  c --> d[Go into the segment<br/>that carries most]
+  b --> c[Hold every place against<br/>its own earlier periods]
+  c --> d[Name the place that is<br/>furthest from its usual line]
   d --> e[Run checks that<br/>could overturn it]
   e --> f[Grade]
   f --> g[Write it by rule,<br/>AI may add two sentences]
@@ -75,6 +76,17 @@ flowchart LR
 
 No model decides anything here. The engine writes SQL, DuckDB runs it, and each result is kept beside its query.
 The same file gives the same finding every time.
+
+**How it finds the place.** A place is the total, one segment (West) or a pair (West / Trail Pack). One query with
+`GROUPING SETS` adds up all of them for the period and up to 26 before it. Each place gets a straight line through its own
+past, and the question is how far the new period lies from that line, counted in the usual distances. Three rules follow:
+
+- **The more places are compared, the further one has to be.** Among 200 places, one is always oddly high by luck.
+- **The widest place that explains it wins.** If all of West fell, it says West, and not one product in it.
+- **Odd earlier periods are set aside,** so last Christmas does not make everything after it look normal.
+
+It replaced a simpler method that followed the largest change from column to column. That one missed a product that
+collapsed inside a region that rose, because the region looked fine. Code: `services/investigation/places.py`.
 
 | Check | What it guards against |
 |---|---|
@@ -84,6 +96,9 @@ The same file gives the same finding every time.
 | Is any data missing? | A fall that is only a gap in the file |
 | Are the periods the same length? | 31 days against 28 |
 | Is one record responsible? | One very large order |
+| Was a segment renamed, or did it stop sending? | Calling a label or a missing file a collapse |
+| Is it the mix, or are there two currencies? | An average that moved only because its parts changed size. Sums that mean nothing |
+| Were the weekdays the same? | A month with one more Sunday |
 | Did recording get worse? | A column that went blank |
 | Would another analyst agree? | A result that needs one particular choice to hold |
 | Does this happen every year? | A season, when there is enough history to tell |
@@ -145,7 +160,10 @@ migrations in `apps/backend/app/database/migrations/versions`.
 
 | Risk | What stands against it |
 |---|---|
-| SQL from a model or a visitor does harm | It must be one read-only statement. It then runs in a database with one table, no files, no network, locked settings, and limits on memory and time |
+| SQL from a model or a visitor does harm | It must be one read-only statement. It then runs in a database with one table, no files, no network, locked settings, and limits on memory and time. Functions that can make a huge value out of a small one weigh the result before they make it (`services/query_limits.py`) |
+| One visitor takes the server down | One query at a time for a workspace and three in all, a size limit on what a file unpacks to, and quotas on datasets, keys and demos |
+| Someone opens the demo to send spam or use up the AI | A demo cannot send, share or connect anything, gets few AI calls, and is deleted after a day (`services/guest_service.py`) |
+| A script on the page sends a session away | A content policy: requests, pictures and forms only reach the site, its API and Google's sign-in |
 | Private values reach an AI company | The model works on a copy where they are replaced by stand-ins. There is nothing in the copy to leak |
 | Someone reads another team's data | Every route is tied to a workspace and a role. A test tries every route that changes something |
 | A connection to an internal address | Private and local addresses are refused |
@@ -154,8 +172,8 @@ migrations in `apps/backend/app/database/migrations/versions`.
 | A forged schedule call | Signed with HMAC, good for ten minutes, accepted once |
 | A shared link that lives for ever | Ends after 30 days unless someone chooses otherwise, and can be closed |
 
-Not solved yet: sessions are kept in `localStorage`, there is no policy that limits which scripts may run, and new accounts
-do not confirm their address. See the [review](REVIEW.md#what-is-still-weak).
+Not solved yet: sessions are kept in `localStorage`, and the content policy has to allow inline scripts, so a script that
+gets into a page could still act there. New accounts can be used before they confirm their address, with fewer AI calls. See the [review](REVIEW.md#what-is-still-weak).
 
 ## Limits of a small server
 

@@ -11,6 +11,8 @@ import { CopyField } from '@/components/shared/copy-field'
 import { DeleteDialog } from '@/components/shared/delete-dialog'
 import { FIELD } from '@/components/shared/field'
 import { LoadError } from '@/components/shared/load-error'
+import { NeedsAccount } from '@/components/shared/needs-account'
+import { useCurrentUser } from '@/hooks/use-current-user'
 import { problemText } from '@/hooks/use-datasets'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { api, type DeliveryChannel } from '@/lib/api'
@@ -34,6 +36,7 @@ const Loading = () => (
 )
 
 function Channels() {
+  const { isGuest } = useCurrentUser()
   const { data, isError, refetch } = useQuery({ queryKey: ['delivery'], queryFn: api.delivery.list })
   if (!data) return isError ? <LoadError what="your deliveries" onRetry={() => refetch()} /> : <Loading />
   const failing = data.channels.filter((c) => c.last_error)
@@ -50,14 +53,20 @@ function Channels() {
                   {failing.length === 1 ? 'One delivery is not arriving.' : `${failing.length} deliveries are not arriving.`}
                 </p>
               )}
-              Each one is checked every morning. Weekly ones go out once in seven days.
+              The server sleeps while nobody uses the site. A delivery that is due goes out the next time the site is in use.
             </>
           }
         >
           <ul className={ROWS}>{order.map((c) => <Channel key={c.id} channel={c} />)}</ul>
         </Block>
       )}
-      <Add emailReady={data.email_ready} />
+      {isGuest ? (
+        <Block title="Add a delivery" note="People get it by email, a channel gets it in Slack, or your own system gets it as data.">
+          <NeedsAccount to="have the Brief sent to you" />
+        </Block>
+      ) : (
+        <Add emailReady={data.email_ready} />
+      )}
       <Preview />
     </>
   )
@@ -97,7 +106,7 @@ function Channel({ channel: c }: { channel: DeliveryChannel }) {
         </p>
       </div>
       <p className="mt-1 text-sm text-ink-mute">
-        {c.cadence === 'daily' ? 'Every day' : 'Every week'}, {c.only_news ? 'only when there is something new' : 'even when nothing changed'}
+        {c.cadence === 'daily' ? 'Once a day' : 'Once a week'}, {c.only_news ? 'only when there is something new' : 'even when nothing changed'}
       </p>
       <div role="status">
         {problem && (
@@ -148,7 +157,10 @@ function Add({ emailReady }: { emailReady: boolean }) {
     onError: failed,
   })
   return (
-    <Block title="Add a delivery" note="People get it by email, a channel gets it in Slack, or your own system gets it as data.">
+    <Block
+      title="Add a delivery"
+      note="People get it by email, a channel gets it in Slack, or your own system gets it as data. It goes out when it is due and the site is in use, because the server sleeps in between."
+    >
       {!emailReady && (
         <p className="mb-6 border-l-2 border-ink/40 pl-4 leading-relaxed text-ink-mute">
           Email is not set up on this server, so only Slack and webhooks work for now. Whoever runs the server can turn
@@ -222,8 +234,8 @@ function Add({ emailReady }: { emailReady: boolean }) {
           <label className="block w-44 text-sm font-medium">
             How often
             <select name="cadence" defaultValue="daily" className={FIELD}>
-              <option value="daily">Every day</option>
-              <option value="weekly">Every week</option>
+              <option value="daily">Once a day</option>
+              <option value="weekly">Once a week</option>
             </select>
           </label>
           <label className="flex min-h-11 items-center gap-3 text-sm">

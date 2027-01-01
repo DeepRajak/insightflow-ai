@@ -17,7 +17,7 @@ import polars as pl
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, event, func, select, text, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.models import Dashboard, Dataset, DocumentCheck, Insight, Investigation, Report
@@ -336,8 +336,28 @@ async def test_a_database_that_never_answers_holds_up_nobody_else(silent, sessio
         silent.set()
         with pytest.raises(query_service.DataUnavailable, match="It went away"):
             await stuck
-    async with guard.loading():  # the turn came back
+    async with guard.loading(uuid.uuid4()):  # the turn came back
         pass
+
+
+async def test_a_workspace_has_one_place_in_the_queue_for_sources():
+    """Or the slow sources of one workspace would all be read before anyone else's."""
+    ours, theirs, done = uuid.uuid4(), uuid.uuid4(), []
+
+    async def load(workspace_id, name):
+        async with guard.loading(workspace_id):
+            done.append(name)
+
+    async with guard.loading(ours):
+        waiting = asyncio.create_task(load(ours, "our second"))
+        await asyncio.sleep(0)
+        with pytest.raises(SourceError, match="Another source of this workspace is already waiting"):
+            await load(ours, "our third")
+        others = asyncio.create_task(load(theirs, "theirs"))
+        await asyncio.sleep(0)
+    await asyncio.gather(waiting, others)
+    await load(ours, "ours, later")
+    assert done == ["our second", "theirs", "ours, later"]
 
 
 async def test_a_failed_load_does_not_carry_the_password_along(silent, sessions):
@@ -358,6 +378,8 @@ async def test_a_failed_load_does_not_carry_the_password_along(silent, sessions)
 
 
 async def test_first_analysis_says_why_it_failed(shop, source, sessions, db):
+    shop.clean_path = None
+    await db.commit()
     source.frame = SECRET
     await eda_worker.run_eda_pipeline_impl(str(shop.id))
     await db.refresh(shop)
@@ -385,9 +407,97 @@ async def test_no_fault_leaves_a_dataset_running(shop, sessions, db, monkeypatch
     with contextlib.suppress(asyncio.CancelledError):  # a stopped task still has to stop
         await eda_worker.run_eda_pipeline_impl(str(shop.id))
     await db.refresh(shop)
+    assert (shop.eda_status, shop.source_error) == ("done", says)  # it has the rows of the load before
+    shop.clean_path = None
+    await db.commit()
+    with contextlib.suppress(asyncio.CancelledError):
+        await eda_worker.run_eda_pipeline_impl(str(shop.id))
+    await db.refresh(shop)
     assert (shop.eda_status, shop.ai_summary) == ("failed", says)
     assert eda_worker.claim(str(shop.id))
     eda_worker.release(str(shop.id))
+
+
+async def asked(client, ds) -> int:
+    return (await client.post("/api/queries/sql", json={"dataset_id": str(ds.id), "sql": COUNT})).status_code
+
+
+@pytest.mark.parametrize("kind", ["postgres", "parquet"])
+async def test_a_failed_reload_opens_what_was_there_before(client, shop, source, sessions, queued, db, kind):
+    shop.source_type = kind
+    await db.commit()
+    before = shop.clean_path, shop.ai_summary, shop.kpis, shop.pulse
+    source.frame = SECRET
+    assert (await client.post(f"/api/sources/{shop.id}/reprocess")).status_code == 202
+    assert await asked(client, shop) == 409
+    await eda_worker.run_eda_pipeline_impl(str(shop.id))
+    await db.refresh(shop)
+    assert shop.eda_status == "done" and shop.source_error.startswith("The source could not be read")
+    assert (shop.clean_path, shop.ai_summary, shop.kpis, shop.pulse) == before
+    assert await asked(client, shop) == 200
+    source.frame = shop_frame()
+    await eda_worker.run_eda_pipeline_impl(str(shop.id))
+    await db.refresh(shop)
+    assert shop.eda_status == "done" and shop.source_error is None
+
+
+async def test_new_rows_beside_old_figures_stay_closed(client, shop, source, sessions, db, monkeypatch):
+    """The rows are saved before the figures are worked out. When those fail, the two do not agree."""
+    async def broken(*args):
+        raise RuntimeError("a bug")
+
+    copy = shop.clean_path
+    source.frame = shop_frame().head(200)
+    with monkeypatch.context() as m:
+        m.setattr(insights_service, "compute_pulse", broken)
+        await eda_worker.run_eda_pipeline_impl(str(shop.id))
+    await db.refresh(shop)
+    assert shop.clean_path != copy and shop.row_count == 200
+    assert shop.eda_status == "failed" and shop.ai_summary == eda_worker.UNEXPECTED
+    assert await asked(client, shop) == 409
+
+
+@pytest.mark.parametrize("hide", [True, False])
+async def test_a_reload_for_privacy_that_fails_opens_nothing(client, shop, source, sessions, queued, db, hide):
+    """What is stored was worked out before the column was hidden. Trying again does not change that."""
+    source.frame = SECRET
+    res = await client.put(f"/api/sources/{shop.id}/privacy", json={"hidden": {"product": hide}})
+    assert res.status_code == 202
+    await eda_worker.run_eda_pipeline_impl(str(shop.id))
+    for _ in range(2):  # the first load, and one more that someone asks for
+        await db.refresh(shop)
+        assert shop.eda_status == "failed" and shop.ai_summary.startswith("The source could not be read")
+        assert await asked(client, shop) == 409
+        assert (await client.post(f"/api/sources/{shop.id}/reprocess")).status_code == 202
+        await eda_worker.run_eda_pipeline_impl(str(shop.id))
+    await db.execute(update(Dataset).values(eda_status="running"))
+    await db.commit()
+    await recovery.close_interrupted(db)  # nor does a restart
+    await db.refresh(shop)
+    assert shop.eda_status == "failed"
+
+    source.frame = shop_frame()
+    await eda_worker.run_eda_pipeline_impl(str(shop.id))
+    await db.refresh(shop)
+    assert shop.eda_status == "done" and privacy.hidden_columns(shop) == (["product"] if hide else [])
+    source.frame = SECRET  # once it has been applied, a failure is an ordinary one
+    await eda_worker.run_eda_pipeline_impl(str(shop.id))
+    await db.refresh(shop)
+    assert shop.eda_status == "done" and shop.source_error
+
+
+async def test_a_summary_from_before_a_column_was_private_goes(client, shop, source, sessions, queued, db):
+    assert shop.ai_summary
+    assert (await client.put(f"/api/sources/{shop.id}/privacy", json={"hidden": {"product": True}})).status_code == 202
+    assert (await client.get(f"/api/sources/{shop.id}")).json()["ai_summary"] is None
+    await db.refresh(shop)
+    shop.sensitive_columns, shop.eda_status, shop.ai_summary = {}, "done", "Most orders are for ann@mail.test."
+    await db.commit()
+    source.frame = shop_frame().with_columns((pl.col("product") + "@mail.test").alias("product"))
+    async with sessions() as other:  # a scheduled load finds it by itself, and writes no new summary
+        await pipeline.refresh_dataset(other, await other.get(Dataset, shop.id), introduce=False)
+    await db.refresh(shop)
+    assert privacy.hidden_columns(shop) == ["product"] and shop.ai_summary is None
 
 
 async def test_a_fault_inside_polars_does_not_end_the_schedule(shop, source, sessions, db, monkeypatch, tmp_path):
@@ -426,15 +536,17 @@ async def test_a_restart_closes_what_it_cut_off(shop, db):
     ]
     finished = Report(**mine, name="ok", status="done")
     stuck = Dataset(**mine, name="d", source_type="csv", eda_status="running")
+    shop.eda_status, summary = "pending", shop.ai_summary  # a reload, so the load before is still there
     db.add_all([*rows, finished, stuck])
     await db.commit()
-    assert await recovery.close_interrupted(db) == 5
+    assert await recovery.close_interrupted(db) == 6
     for row in [*rows, finished, stuck, shop]:
         await db.refresh(row)
     assert {(r.status, r.error) for r in rows} == {("failed", recovery.INTERRUPTED)}
     assert all(r.completed_at for r in rows)
     assert (stuck.eda_status, stuck.ai_summary) == ("failed", recovery.INTERRUPTED)
-    assert finished.status == "done" and shop.eda_status == "done"
+    assert finished.status == "done"
+    assert (shop.eda_status, shop.source_error, shop.ai_summary) == ("done", recovery.INTERRUPTED, summary)
     assert await recovery.close_interrupted(db) == 0
 
 
@@ -759,12 +871,102 @@ async def test_replacing_a_dataset_that_is_deleted_meanwhile_leaves_no_file(clie
     assert res.status_code == 404 and queued == [] and not list(Path(tmp_path).rglob("new.csv"))
 
 
-async def test_a_delete_that_fails_keeps_the_files(client, shop, db, tmp_path):
-    await db.execute(text("CREATE TRIGGER keep BEFORE DELETE ON datasets BEGIN SELECT RAISE(ABORT, 'no'); END"))
-    await db.commit()
-    with pytest.raises(Exception, match="no"):
+ADDS = {
+    "upload": lambda c: c.post("/api/sources/upload", files={"file": ("new.csv", b"a,b\n1,2\n")}),
+    "sample": lambda c: c.post("/api/sources/sample"),
+    "database": lambda c: c.post("/api/sources/database", json={
+        "source_type": "postgres", "name": "Shop", "host": "db.example.com", "port": 5432,
+        "database": "shop", "username": "reader", "password": "x", "table": "orders"}),
+    "web address": lambda c: c.post("/api/sources/api", json={"name": "Orders", "url": "https://example.com/orders"}),
+}
+
+
+def files(tmp_path) -> set[str]:
+    return {p.as_posix() for p in Path(tmp_path).rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("add", ADDS.values(), ids=ADDS)
+async def test_a_workspace_holds_a_limited_number_of_datasets(client, shop, queued, db, tmp_path, monkeypatch, add):
+    from app.api import datasets
+
+    before = files(tmp_path)
+    monkeypatch.setattr(datasets, "MOST_DATASETS", 1)
+    res = await add(client)
+    assert res.status_code == 409 and res.json()["detail"] == (
+        "This workspace has 1 datasets, and 1 is the most it can hold. Delete one you no longer need, then add this one."
+    )
+    assert queued == [] and files(tmp_path) == before
+    monkeypatch.setattr(datasets, "MOST_DATASETS", 2)
+    assert (await add(client)).status_code == 201 and len(queued) == 1
+
+
+async def test_an_upload_that_loses_the_last_place_leaves_no_file(client, shop, queued, tmp_path, monkeypatch):
+    from app.api import datasets
+
+    really_read = datasets._read_upload
+
+    async def read(file):
+        monkeypatch.setattr(datasets, "MOST_DATASETS", 1)  # someone else was faster
+        return await really_read(file)
+
+    before = files(tmp_path)
+    monkeypatch.setattr(datasets, "_read_upload", read)
+    assert (await ADDS["upload"](client)).status_code == 409
+    assert queued == [] and files(tmp_path) == before
+
+
+@pytest_asyncio.fixture
+async def broken(db):
+    """`await broken("DELETE")`: from then on the database refuses that on `datasets`."""
+    postgres = db.bind.dialect.name == "postgresql"
+
+    async def _break(what):
+        if postgres:
+            await db.execute(text(
+                "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused here'; END $$"
+            ))
+        does = "FOR EACH ROW EXECUTE FUNCTION refuse()" if postgres else "BEGIN SELECT RAISE(ABORT, 'refused here'); END"
+        await db.execute(text(f"CREATE TRIGGER keep BEFORE {what} ON datasets {does}"))
+        await db.commit()
+
+    yield _break
+    if postgres:  # it is the same database for every test
+        await db.rollback()
+        await db.execute(text("DROP FUNCTION IF EXISTS refuse CASCADE"))
+        await db.commit()
+
+
+@pytest.mark.parametrize("what", ["INSERT", "UPDATE"])
+async def test_a_file_that_no_dataset_came_to_own_is_deleted(client, shop, queued, broken, tmp_path, what):
+    before = files(tmp_path)
+    await broken(what)
+    with pytest.raises(Exception, match="refused here"):
+        await (ADDS["upload"](client) if what == "INSERT" else loads_of(client, shop.id)[1]())
+    assert queued == [] and files(tmp_path) == before
+
+
+async def test_a_file_is_kept_when_its_dataset_was_saved_after_all(client, shop, queued, db, tmp_path, monkeypatch):
+    """The connection broke just after the commit, so the request failed and the dataset is there."""
+    async def commit_and_break(session):
+        await really_commit(session)
+        if (await session.scalar(select(func.count(Dataset.id)))) > 1:
+            raise ConnectionError("gone")
+
+    really_commit = AsyncSession.commit
+    monkeypatch.setattr(AsyncSession, "commit", commit_and_break)
+    with pytest.raises(ConnectionError):
+        await ADDS["upload"](client)
+    monkeypatch.undo()
+    added = await db.scalar(select(Dataset.file_path).where(Dataset.name == "new.csv"))
+    assert added and (Path(tmp_path) / added).exists()
+
+
+async def test_a_delete_that_fails_keeps_the_files(client, shop, broken, tmp_path):
+    clean, raw = shop.clean_path, shop.file_path
+    await broken("DELETE")
+    with pytest.raises(Exception, match="refused here"):
         await client.delete(f"/api/sources/{shop.id}")
-    assert (Path(tmp_path) / shop.file_path).exists() and (Path(tmp_path) / shop.clean_path).exists()
+    assert (Path(tmp_path) / raw).exists() and (Path(tmp_path) / clean).exists()
 
 
 async def test_connected_sources_are_checked_daily_and_files_never(client, shop, queued):

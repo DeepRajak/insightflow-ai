@@ -4,7 +4,7 @@
  */
 .story-track { position: relative; height: calc(100svh + var(--screens) * 100svh); }
 .story-hero { position: absolute; inset: 0 0 auto; height: 100svh; z-index: 20; pointer-events: none; }
-.story-hero a { pointer-events: auto; }
+.story-hero a, .story-hero button { pointer-events: auto; }
 .story-pin { position: sticky; top: 0; height: 100svh; overflow: hidden; overflow: clip; }
 .story-canvas { position: absolute; inset: 0; opacity: 0; transition: opacity 400ms ease-out; }
 .story-pin[data-live="true"] .story-canvas { opacity: 1; }

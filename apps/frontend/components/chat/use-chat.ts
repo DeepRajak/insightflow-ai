@@ -5,7 +5,7 @@ import { useMemo } from 'react'
 
 import { workspaceKey } from '@/hooks/poll'
 import { useAsked } from '@/hooks/use-queries'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, isDemo } from '@/lib/api'
 import { parseTime } from '@/lib/utils'
 import type { Turn } from './types'
 
@@ -37,7 +37,8 @@ async function problemOf(error: unknown, qc: QueryClient): Promise<string> {
   if (!(error instanceof ApiError)) return 'The question did not go through. Try again.'
   if (error.status === 429) {
     const usage = await qc.fetchQuery({ queryKey: ['queries', 'usage'], queryFn: api.queries.usage, staleTime: 0 }).catch(() => null)
-    if (usage && usage.used >= usage.limit) return usedUpText(usage.limit)
+    // A demo gets fewer, and then the server's own sentence says why.
+    if (usage && usage.used >= usage.limit && !isDemo()) return usedUpText(usage.limit)
   }
   return error.message
 }

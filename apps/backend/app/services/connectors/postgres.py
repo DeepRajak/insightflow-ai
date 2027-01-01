@@ -20,7 +20,6 @@ from app.utils.net import public_addresses
 
 logger = logging.getLogger(__name__)
 
-STATEMENT_SECONDS = 60
 _MOST_AT_ONCE = 32_000_000  # the driver takes in a whole batch before it hands over the first row
 
 
@@ -136,7 +135,7 @@ def _newest_rows(conn: psycopg.Connection, table: str, limit: int) -> tuple[pl.D
 
 def _rows(conn: psycopg.Connection, table: str, newest: str | None, limit: int) -> pl.DataFrame:
     # LOCAL, because a pooler hands the same connection to someone else after this transaction.
-    conn.execute(f"SET LOCAL statement_timeout = '{STATEMENT_SECONDS}s'")
+    conn.execute(f"SET LOCAL statement_timeout = '{guard.STATEMENT_SECONDS}s'")
     conn.execute("SET LOCAL TIME ZONE 'UTC'")
     query = sql.SQL("SELECT * FROM {}").format(sql.Identifier(table))
     if newest:

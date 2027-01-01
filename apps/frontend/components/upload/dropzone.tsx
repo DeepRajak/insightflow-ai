@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { action } from '@/components/shared/action'
 import { api } from '@/lib/api'
 import { cn, formatBytes } from '@/lib/utils'
-import { FILE_TYPES, MAX_UPLOAD_MB, useUpload } from './use-upload'
+import { FILE_TYPES, useMostMB, useUpload } from './use-upload'
 
 /** Drop a file or choose one. It keeps its height in every state. */
 export function Dropzone({ onUploaded, quiet, className }: {
@@ -18,6 +18,7 @@ export function Dropzone({ onUploaded, quiet, className }: {
 }) {
   const picker = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
+  const most = useMostMB()
   const { file, sent, problem, start, busy, canRetry } = useUpload(api.datasets.upload, (made) => {
     toast.success('Uploaded. Reading the data now.')
     onUploaded(made.dataset_id)
@@ -92,7 +93,7 @@ export function Dropzone({ onUploaded, quiet, className }: {
       ) : (
         <div>
           <h3 className="heading-display text-2xl">{over ? 'Let go to upload it' : 'Drop a file here'}</h3>
-          <p className="mt-1.5 leading-relaxed text-ink-mute">CSV, Excel or Parquet, up to {MAX_UPLOAD_MB} MB.</p>
+          <p className="mt-1.5 leading-relaxed text-ink-mute">CSV, Excel or Parquet, up to {most} MB.</p>
           <button type="button" onClick={choose} className={action(quiet ? 'secondary' : 'primary', 'mt-4')}>
             <Upload className="h-4 w-4" aria-hidden /> Choose a file
           </button>

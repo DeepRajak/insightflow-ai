@@ -33,7 +33,7 @@ export function FooterSection() {
         </ul>
       </div>
       <div className="container flex flex-wrap items-baseline justify-between gap-x-10 gap-y-2 pb-8 text-sm text-ink-mute">
-        <p>MIT licensed. The figures on these pages come from a made-up shop.</p>
+        <p>MIT licensed. Where a page does not say otherwise, its figures come from a made-up shop.</p>
         <Byline className="[&_a]:inline-block [&_a]:py-1.5 [&_a]:text-ink [&_a]:decoration-ink/40 [&_a:focus-visible]:outline-ink [&_a:hover]:decoration-ink" />
       </div>
     </footer>

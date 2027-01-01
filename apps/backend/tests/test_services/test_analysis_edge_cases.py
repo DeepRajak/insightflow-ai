@@ -167,14 +167,14 @@ async def test_an_average_with_nothing_before_it_is_not_compared_with_zero():
 
 async def test_mostly_is_only_said_of_half_or_more():
     def rows(i):
-        late = i >= 63
+        late = i >= 28  # too little history to hold each product against its own
         return [
             {"product": f"P{n:02}", "revenue": 100.0 - (50 if n == 0 else 8 if n < 20 else 0) * late}
             for n in range(20)
         ]
 
-    _, _, inv = await prepare(daily(70, rows))
-    scope, partial = await inv.resolve_scope()
+    _, _, inv = await prepare(daily(35, rows))
+    scope, partial = await inv.resolve_scope(grain="week")
     result = await inv.investigate(scope, partial)
     headline = plain_story(result)["headline"]
     assert result["path"][0]["segment"] == "P00" and result["path"][0]["share"] < 50

@@ -7,9 +7,9 @@
 week or month that moved, shows which product or region it sits in, runs checks that could prove it wrong, and
 links each figure to the query behind it.
 
-![The landing page: black columns for each week of sales, the last one marked in red](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/landing.jpg)
+![The landing page: black columns for each week of sales, the last one marked in red](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/landing-2.jpg)
 
-**[Open the live site](https://insightflowai.vercel.app/)** (the free server can take a minute to wake up), or watch a first visit,
+**[Open the live site](https://insightflowai.vercel.app/)** and press **Open the demo**: no account needed (the free server can take a minute to wake up). Or watch a first visit,
 from the finding to the query behind it:
 
 ![A short film: the Brief says revenue fell 12.6%, the investigation opens, its checks, where the change sits, and the SQL behind the first figure](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/demo.gif)
@@ -35,7 +35,8 @@ the query that found it.
 
 ### 2. It works out where it sits
 
-Region, then product, then whatever else the table holds. It says "accounts for", never "caused": the data shows
+Every region, product and pair of them is held against its own past, and the one furthest from its usual line is
+named. The more there are, the further it has to be, because among 200 places one is always odd by luck. It says "accounts for", never "caused": the data shows
 where, not why.
 
 ![The change split by region, then by product inside West, with Trail Pack marked in red](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/where.jpg)
@@ -74,22 +75,32 @@ and Parquet files, Postgres, MySQL, and web addresses.
 
 ## How often is it right?
 
-Measured on 24 December 2026 on made-up shops where the truth is known. The page at `/accuracy` shows the same
-figures and lets anyone hide a change and watch the engine look for it.
+The engine was measured on 1 January 2027, the parts that use AI on 24 December 2026, on made-up shops where the truth
+is known. The page at [`/accuracy`](https://insightflowai.vercel.app/accuracy) shows the same figures and lets anyone hide a
+change and watch the engine look for it.
 
 | Test | Result |
 |---|---|
-| Hidden changes worth 5% of sales or more, named exactly | 312 of 366 |
-| All hidden changes, including very small ones, named exactly | 440 of 864 |
-| Hidden changes where it named the wrong place | 14 of 864 |
-| Shops with nothing hidden where it still reported something | 24 of 480 |
+| Hidden changes worth 5% of sales or more, named exactly | 334 of 366 |
+| The same changes, found by sorting everything by the size of its change | 259 of 366 |
+| All hidden changes, including very small ones, named exactly | 608 of 864 |
+| Hidden changes where it blamed something else | 27 of 864 |
+| Shops with nothing hidden where it still reported something | 11 of 480 |
+| Findings stamped “Checks passed” that were exactly right | 608 of 645 |
 | Plain-language questions, 8 of them unanswerable (Gemini 3.5 Flash-Lite) | 39 of 40 |
 | Wrong figures caught in short test reports, with 64 of 64 right ones confirmed | 64 of 64 |
 
-![The accuracy page: how often a hidden change was named exactly, by its size](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/accuracy.jpg)
+![The accuracy page: how often a hidden change was named exactly, by its size](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/accuracy-2.jpg)
+
+**On real data.** It was given 73,004 rows of train rides from the City of Chicago, with no hints. It found the week in May
+2013 when rides at nine stations fell to zero, and the station where they rose almost fivefold. A line had closed for
+repairs. [Read the investigation](https://insightflowai.vercel.app/example/chicago).
+
+![The investigation of Chicago's trains: rides fell to zero in 9 stations in the week of 20 May 2013](https://cdn.jsdelivr.net/gh/DeepRajak/insightflow-ai@main/docs/images/chicago.jpg)
 
 What these do not show: the shops are one kind of made-up table, the tool and the test were built together, and the
-report sentences were also used to fix the checker before it ran again on new shops. Real data will be harder.
+report sentences were also used to fix the checker before it ran again on new shops. One real dataset is an example, not a
+proof.
 To repeat it, from `apps/backend`: `python scripts/measure_accuracy.py all`.
 
 ---
@@ -106,7 +117,8 @@ it and compares the result with what the report says.
 
 **SQL written by a model, or by a visitor, runs on a server with 512 MB.** Each query must be
 a single read-only statement, and the connection holds one table. DuckDB runs with file and network access switched
-off, a memory limit and a time limit.
+off, a memory limit and a time limit. That was not enough: one expression can build a text of gigabytes before the limit
+notices. So the functions that can do that weigh the result before they make it.
 Columns that look like names, emails or phone numbers are replaced with stand-ins in the copy the model works on.
 
 ---
@@ -130,7 +142,7 @@ npm run dev:local                                  # site on :3000, talks to the
 
 The commands are for PowerShell. On macOS or Linux, use `.venv/bin/python` in place of `.venv/Scripts/python.exe`.
 
-Create an account and choose **Try a sample shop**. Only the AI and Google sign-in keys are read from `.env`, and both
+Press **Open the demo**, or create an account and choose **Try a sample shop**. Only the AI and Google sign-in keys are read from `.env`, and both
 are optional: investigations run without an AI key and are written by rule.
 
 ### Tests
@@ -138,6 +150,9 @@ are optional: investigations run without an AI key and are written by rule.
 ```powershell
 cd apps/backend; .venv/Scripts/python.exe -m pytest -q
 ```
+
+They use SQLite, so they need no service. GitHub also runs the migrations and the tests of the API on Postgres, which the live
+site uses. Set `TEST_POSTGRES_URL` to do the same on an empty database of your own: everything in it is deleted.
 
 The browser test makes a first visit, from sign-up to a shared dashboard. It needs Chrome, and no keys:
 

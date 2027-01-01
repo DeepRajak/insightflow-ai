@@ -222,7 +222,7 @@ function State({ dataset: d, slow }: { dataset: DatasetListItem; slow: boolean }
     return (
       <span className={cn(look, 'font-medium text-ink')}>
         <TriangleAlert className="h-4 w-4" aria-hidden />
-        {d.source_error ? 'Source not answering' : d.last_refreshed ? 'Last load did not finish' : 'Could not be read'}
+        {d.last_refreshed ? 'Last load did not finish' : 'Could not be read'}
       </span>
     )
   }
@@ -268,7 +268,7 @@ function FirstData({ onAdded }: { onAdded: () => void }) {
         </section>
       </div>
       <section aria-labelledby="connect">
-        <h2 id="connect" className="heading-display mb-4 text-2xl">Or connect a source that is read again every day</h2>
+        <h2 id="connect" className="heading-display mb-4 text-2xl">Or connect a source</h2>
         <Sources onCreated={onAdded} className="md:grid-cols-3" />
       </section>
     </div>

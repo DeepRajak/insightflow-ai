@@ -28,9 +28,17 @@ async function knock() {
   }
 }
 
+/** Settles once the server answers, or after a minute and a half without an answer. Everyone shares one request. */
+export function serverAwake(): Promise<void> {
+  if (Date.now() - answeredAt < STILL_UP) return Promise.resolve()
+  knocking ??= knock().finally(() => {
+    knocking = null
+  })
+  return knocking
+}
+
 /**
- * Wakes the API when a page opens, so it is ready by the time someone needs it. One request is
- * shared by every page. Returns true until the server answers, for `<WakingNotice pending />`.
+ * Wakes the API when a page opens, so it is ready by the time someone needs it. Returns true until the server answers, for `<WakingNotice pending />`.
  */
 export function useWakeServer(): boolean {
   const [waiting, setWaiting] = useState(true)
@@ -40,10 +48,7 @@ export function useWakeServer(): boolean {
       return
     }
     let here = true
-    knocking ??= knock().finally(() => {
-      knocking = null
-    })
-    knocking.then(() => here && setWaiting(false))
+    void serverAwake().then(() => here && setWaiting(false))
     return () => {
       here = false
     }

@@ -99,16 +99,18 @@ export function LoadFailed({ data, canEdit }: { data: DatasetDetail; canEdit: bo
   )
 }
 
-/** Loaded before, but the source no longer answers. The figures are old and say so. */
+/** Loaded before, but the last try brought nothing new: the source is silent, or the load stopped. The figures are old and say so. */
 export function SourceStopped({ data, canEdit }: { data: DatasetDetail; canEdit: boolean }) {
+  const { connected } = sourceOf(data)
   const loaded = data.last_refreshed ? parseTime(data.last_refreshed) : null
   const on = loaded?.toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
   return (
-    <Trouble title={on ? `This source stopped answering after ${on}` : 'This source stopped answering'}>
+    <Trouble title={!connected ? 'The last load did not finish' : on ? `Nothing new from this source since ${on}` : 'This source brought nothing new'}>
       <p>{data.source_error}</p>
       <p className="text-ink-mute">
-        Every figure here is from that load and stays the same until the source answers. Check that it is running and that its
-        login still works, then load it again.
+        {connected
+          ? 'Every figure here is from the load before, until one works. Check that the source is running and that its login still works, then load it again.'
+          : `Every figure here is from the load before${on ? `, on ${on}` : ''}. Load it again, or upload the file once more.`}
       </p>
       {canEdit && <TryAgain data={data} label="Load it again" main />}
     </Trouble>

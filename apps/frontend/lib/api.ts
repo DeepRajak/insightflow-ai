@@ -48,6 +48,7 @@ export function setTokens(access: string | null, refresh: string | null = null) 
     document.cookie = 'ifa_access=1; path=/; SameSite=Lax; max-age=604800'
   } else {
     localStorage.removeItem('ifa_access')
+    localStorage.removeItem(DEMO)
     setWorkspaceId(null)
     document.cookie = 'ifa_access=; path=/; max-age=0'
   }
@@ -72,6 +73,27 @@ export function signedInAs(): string | null {
   } catch {
     return null
   }
+}
+
+/** Since when this browser is in a demo: an account without sign-up, deleted after a day. */
+const DEMO = 'ifa_demo'
+// Has to match GUEST_HOURS in the API's settings.
+const DEMO_LASTS = 24 * 60 * 60_000
+
+export const isDemo = () => stored('localStorage', DEMO) !== null
+export const demoIsOver = () => isDemo() && Date.now() - Number(stored('localStorage', DEMO)) > DEMO_LASTS
+
+/** Whoever was signed in here before leaves no workspace behind. */
+export function startDemo(tokens: TokenPair) {
+  setTokens(null, null)
+  setTokens(tokens.access_token, tokens.refresh_token)
+  localStorage.setItem(DEMO, String(Date.now()))
+}
+
+/** The demo is an account now. It has the same data, so the open workspace stays. */
+export function keepDemo(tokens: TokenPair) {
+  localStorage.removeItem(DEMO)
+  setTokens(tokens.access_token, tokens.refresh_token)
 }
 
 /** Ends the session here and on the server. The caller clears its cache and leaves the page. */
@@ -139,7 +161,7 @@ function errorText(detail: unknown, fallback: string): string {
 }
 
 /** A 401 from these is about the password or the sign-out itself, not an old token. */
-const NO_RENEWAL = /^\/auth\/(login|register|google|logout|options|password\/)/
+const NO_RENEWAL = /^\/auth\/(login|register|guest|google|logout|options|password\/)/
 
 const NOT_A_MEMBER = 'You are not in that workspace.'
 
@@ -186,6 +208,8 @@ async function request<T>(
 ): Promise<T> {
   const token = getAccessToken()
   const workspace = getWorkspaceId()
+  // Asked now: of several requests that fail together, the first one to notice clears it.
+  const demo = isDemo()
   const headers: Record<string, string> = {
     ...(isJson ? { 'Content-Type': 'application/json' } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -199,6 +223,11 @@ async function request<T>(
     if (session === 'renewed') return request<T>(path, init, isJson, false, onSent)
     if (session === 'unavailable') noAnswer()
     setTokens(null, null)
+    if (demo) {
+      // Nothing is left to come back to, so the page says that and offers a new one.
+      window.location.assign('/login?demo=ended')
+      throw new ApiError('This demo has ended and its data is deleted.', 401)
+    }
     // The same person usually comes back, to the same page in the same workspace. For anyone else
     // the API refuses that workspace, and they land in their own.
     setWorkspaceId(workspace)
@@ -252,6 +281,8 @@ export interface User {
   created_at: string
   has_password: boolean
   email_verified: boolean
+  /** Only for a demo: when it is deleted. */
+  ends_at?: string | null
 }
 
 export interface AuthOptions {
@@ -932,6 +963,11 @@ export const api = {
       request<TokenPair>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
     login: (body: { email: string; password: string }) =>
       request<TokenPair>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+    /** A temporary account that is ready to use, with the sample shop loading in it. */
+    guest: () => request<TokenPair>('/auth/guest', { method: 'POST' }),
+    /** Turns the demo into an account. Older sessions end, so it answers with new tokens for this one. */
+    keep: (body: { name: string; email: string; password: string }) =>
+      request<TokenPair>('/auth/keep', { method: 'POST', body: JSON.stringify(body) }),
     options: () => request<AuthOptions>('/auth/options'),
     /** `code` is what Google's pop-up hands back. */
     google: (code: string) =>
@@ -1043,9 +1079,11 @@ export const api = {
       request<SQLQueryResponse>('/queries/sql', { method: 'POST', body: JSON.stringify(body) }),
     history: (datasetId: string) =>
       request<QueryHistoryItem[]>(`/queries?dataset_id=${datasetId}&limit=200`),
-    verify: (queryId: string) =>
+    /** Says what it should be, so sending it twice changes nothing. */
+    verify: ({ queryId, verified }: { queryId: string; verified: boolean }) =>
       request<{ id: string; is_verified: boolean }>(`/queries/${queryId}/verify`, {
         method: 'POST',
+        body: JSON.stringify({ verified }),
       }),
   },
   brief: () => request<Brief>('/brief'),

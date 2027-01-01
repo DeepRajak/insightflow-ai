@@ -26,24 +26,32 @@ CLAIMS = ("solid", "caution")
 _profile: Profile | None = None
 
 
+def _describe(df: pl.DataFrame) -> Profile:
+    return build_profile(SimpleNamespace(
+        id=uuid.uuid4(), eda_report=eda_service.compute_eda(df), schema_info=etl_service.infer_schema(df),
+        row_count=len(df), cleaning_report={},
+    ))
+
+
 def _shop_profile(df: pl.DataFrame) -> Profile:
     """Every generated shop has the same columns, so they are described once."""
     global _profile
     if _profile is None:
-        _profile = build_profile(SimpleNamespace(
-            id=uuid.uuid4(), eda_report=eda_service.compute_eda(df), schema_info=etl_service.infer_schema(df),
-            row_count=len(df), cleaning_report={},
-        ))
+        _profile = _describe(df)
     return _profile
 
 
-def _prepare(today: date, change: Change | None, seed: int, noise: float) -> tuple[duckdb.DuckDBPyConnection, Profile]:
-    df = sample_data.build(today, change=change, seed=seed, noise=noise)
-    return query_service.open_sandbox(df), _shop_profile(df)
+def _prepare(df: pl.DataFrame, shop: bool) -> tuple[duckdb.DuckDBPyConnection, Profile]:
+    return query_service.open_sandbox(df), _shop_profile(df) if shop else _describe(df)
 
 
 async def investigate(today: date, change: Change | None, *, seed: int, noise: float = 0.14) -> dict[str, Any]:
-    conn, profile = await asyncio.to_thread(_prepare, today, change, seed, noise)
+    return await look_into(await asyncio.to_thread(sample_data.build, today, change=change, seed=seed, noise=noise))
+
+
+async def look_into(df: pl.DataFrame, *, shop: bool = True) -> dict[str, Any]:
+    """Investigate any table the way an uploaded file is. `shop` is for the generated ones."""
+    conn, profile = await asyncio.to_thread(_prepare, df, shop)
 
     async def run(sql: str) -> query_service.QueryResult:
         # Closing a database while one of its cursors is open has crashed the whole process.

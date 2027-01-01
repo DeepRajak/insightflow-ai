@@ -33,7 +33,7 @@ from app.models.dataset import Dataset
 from app.models.query import Query
 from app.models.user import User
 from app.schemas.query import SQLQueryResponse
-from app.services import etl_service, storage_service
+from app.services import etl_service, query_limits, storage_service, stored_answers
 from app.services.ai.sql_safety import enforce_limit, validate_sql
 from app.utils.heavy import heavy_work
 
@@ -42,7 +42,12 @@ logger = logging.getLogger(__name__)
 MAX_ROWS = 1000
 # Rows alone do not bound an answer: one value can hold any amount of text. Measured roughly as JSON.
 MAX_ANSWER_BYTES = 3_000_000
-MAX_STORED_BYTES = 1_000_000
+MAX_STORED_BYTES = 300_000
+
+# Seconds to wait for a turn. A dashboard, an investigation or an assistant can wait. Someone who typed a query
+# should hear soon that an earlier one is still running.
+PATIENCE = 60.0
+TYPED_PATIENCE = 5.0
 
 # Least-recently-used first. Small on purpose: the free tier has 512 MB of RAM.
 _CONNECTIONS: OrderedDict[str, tuple[str, duckdb.DuckDBPyConnection]] = OrderedDict()
@@ -62,6 +67,10 @@ class QueryError(Exception):
 
 class DataUnavailable(QueryError):
     """The rows could not be loaded, so no SQL would have worked. The message is safe to show."""
+
+
+class Busy(DataUnavailable):
+    """Other queries took too long, so this one never started. Trying again later can work."""
 
 
 @dataclass
@@ -85,55 +94,12 @@ class QueryResult:
         return {"columns": self.columns, "rows": self.rows[:kept], "truncated": self.truncated or kept < len(self.rows)}
 
 
-# ── Functions that build long values ──────────────────────────────────
-
-# `repeat('x', 1000000)` turns a small number into a value of any size. DuckDB works out 2,048 rows at once and does
-# not count that text towards its memory limit, so one such query could end the process. A macro of the same name is
-# found first. The validator refuses `system.`, which is the only way to call the function behind it.
-_LONGEST = 5000
-_TOO_LONG = (
-    f"A text or list in this query is too long. Keep each one under {_LONGEST:,} characters or items. "
-    "A longer series works as a table: FROM generate_series(...)."
-)
-
-
-def _capped(name: str, *forms: tuple[str, str]) -> str:
-    """`forms` are (arguments, when to refuse)."""
-    return f"CREATE MACRO {name}" + ", ".join(
-        f"({args}) AS CASE WHEN {refuse} THEN error('{_TOO_LONG}') ELSE system.main.{name}({args}) END"
-        for args, refuse in forms
-    )
-
-
-_FAR = f"TRY(a + s * {_LONGEST})"  # the furthest a series may go, which can be past the last date there is
-_SERIES = (
-    ("b", f"b > {_LONGEST}"),
-    ("a, b", f"b - a > {_LONGEST}"),
-    ("a, b, s", f"CASE WHEN a + s > a THEN {_FAR} < b ELSE {_FAR} > b END"),
-)
-_ARGUMENTS = ["f", *(f"f, {', '.join(f'a{i}' for i in range(n))}" for n in range(1, 13))]
-_CAPS = [
-    _capped("repeat", ("s, n", f"len(s) * n > {_LONGEST}")),
-    _capped("lpad", ("s, n, c", f"n > {_LONGEST}")),
-    _capped("rpad", ("s, n, c", f"n > {_LONGEST}")),
-    _capped("bitstring", ("s, n", f"n > {_LONGEST}")),
-    _capped("range", *_SERIES),
-    _capped("generate_series", *_SERIES),
-    *(_capped(f, ("l, n", f"n > {_LONGEST}"), ("l, n, v", f"n > {_LONGEST}")) for f in ("list_resize", "array_resize")),
-    # A width of five digits, or one that is itself an argument.
-    _capped("format", *((a, r"regexp_matches(f, '\{[^{}]*(\d{5}|:[^{}]*\{)')") for a in _ARGUMENTS)),
-    _capped("printf", *((a, r"regexp_matches(f, '%[^a-zA-Z%]*(\d{5}|\*)')") for a in _ARGUMENTS)),
-    _capped("replace", ("s, a, b", f"strlen(b) > 20 AND strlen(s) * strlen(b) > {_LONGEST * 20}")),
-]
-
-
 def open_sandbox(df: pl.DataFrame) -> duckdb.DuckDBPyConnection:
     """Create a locked database holding one table called `data`."""
     conn = duckdb.connect(config={"threads": 1})
     conn.execute(f"SET memory_limit='{settings.DUCKDB_MEMORY_LIMIT}'")
     etl_service.register_in_duckdb(conn, df, "data")
-    for macro in _CAPS:
-        conn.execute(macro)
+    query_limits.put_limits(conn)
     conn.execute("SET python_enable_replacements=false")
     conn.execute("SET enable_external_access=false")
     conn.execute("SET lock_configuration=true")
@@ -431,7 +397,7 @@ def _in_place(message: str) -> str:
 _stopping: set[asyncio.Task[None]] = set()  # a task that nothing refers to can disappear before it is done
 
 
-async def _stop(cursor: duckdb.DuckDBPyConnection, query: asyncio.Task[Any]) -> None:
+async def _stop(cursor: duckdb.DuckDBPyConnection, query: asyncio.Future[Any]) -> None:
     """End a query nobody waits for. An interrupt that comes before it has started is lost, so keep asking."""
     while not query.done():
         cursor.interrupt()
@@ -447,17 +413,20 @@ async def run_sql(
     params: list[Any] | None = None,
     max_rows: int = MAX_ROWS,
     conn: duckdb.DuckDBPyConnection | None = None,
+    patience: float | None = None,
 ) -> QueryResult:
     """Execute SQL we already trust to be a single SELECT. Raises QueryError, which quotes no private value.
 
-    `conn` runs it on another database than the dataset's own, see `companion`.
+    `conn` runs it on another database than the dataset's own, see `companion`. SQL that someone else wrote
+    waits for its turn, for up to `patience` seconds. Only such SQL runs on a companion.
     """
     from app.services import privacy  # imports this module
 
     own = conn is None
     conn = conn or await get_or_load_duckdb(dataset)
+    if patience is None and not own:
+        patience = PATIENCE
     cursor = conn.cursor()
-    start = time.perf_counter()
     given_up = threading.Event()
 
     def work() -> tuple[list[str], list[tuple[Any, ...]]]:
@@ -465,7 +434,18 @@ async def run_sql(
             raise QueryError("This query was stopped before it started.")
         return _run(cursor, sql, params, max_rows)
 
-    task = asyncio.create_task(asyncio.to_thread(work))
+    task: asyncio.Future[Any]
+    if patience is None:
+        task = asyncio.create_task(asyncio.to_thread(work))
+    else:
+        try:
+            task = await query_limits.start_in_turn(work, str(getattr(dataset, "workspace_id", dataset.id)), patience)
+        except BaseException as exc:
+            cursor.close()
+            if isinstance(exc, TimeoutError):
+                raise Busy("Other queries are still running. Wait for them to finish, then try again.") from None
+            raise
+    start = time.perf_counter()  # without the wait
     try:
         columns, rows = await asyncio.wait_for(asyncio.shield(task), timeout=settings.SQL_TIMEOUT_SECONDS)
     except (TimeoutError, asyncio.CancelledError) as exc:
@@ -480,12 +460,10 @@ async def run_sql(
             f"The query took longer than {settings.SQL_TIMEOUT_SECONDS} seconds and was stopped."
         ) from exc
     except duckdb.OutOfMemoryException as exc:
-        raise QueryError(
-            "This query needs more memory than the server has. Add a filter, or group into fewer rows."
-        ) from exc
+        raise QueryError(query_limits.NO_ROOM) from exc
     except duckdb.Error as exc:
         message = str(exc)
-        for limit in (_too_large(), _TOO_LONG):
+        for limit in (_too_large(), query_limits.TOO_LONG, query_limits.NO_ROOM):
             if limit in message:
                 raise QueryError(limit) from None
         message = _in_place(message)
@@ -501,12 +479,14 @@ async def run_sql(
     return QueryResult(columns, out, int((time.perf_counter() - start) * 1000), truncated)
 
 
-async def run_untrusted_sql(dataset: Dataset, sql: str, *, max_rows: int = MAX_ROWS) -> QueryResult:
+async def run_untrusted_sql(
+    dataset: Dataset, sql: str, *, max_rows: int = MAX_ROWS, patience: float = PATIENCE
+) -> QueryResult:
     """Validate then execute SQL written by a person or a model."""
     ok, reason = validate_sql(sql)
     if not ok:
         raise QueryError(f"SQL rejected: {reason}")
-    return await run_sql(dataset, enforce_limit(sql, max_rows + 1), max_rows=max_rows)
+    return await run_sql(dataset, enforce_limit(sql, max_rows + 1), max_rows=max_rows, patience=patience)
 
 
 async def preview(dataset: Dataset, limit: int) -> list[dict[str, Any]]:
@@ -522,7 +502,10 @@ async def run_user_sql(
     sql: str,
 ) -> SQLQueryResponse:
     try:
-        res = await run_untrusted_sql(dataset, sql)
+        res = await run_untrusted_sql(dataset, sql, patience=TYPED_PATIENCE)
+    except Busy as exc:
+        detail = "Another query is still running in this workspace, or the server is busy. Wait a moment, then run it again."
+        raise HTTPException(429, detail, headers={"Retry-After": "5"}) from exc
     except DataUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     except QueryError as exc:
@@ -534,12 +517,14 @@ async def run_user_sql(
         provider=None,
         input_text=sql,
         generated_sql=sql,
-        result_data=res.to_store(),
+        # Without the rows: our database is small, and a dashboard runs the query again when it shows it.
+        # The names of the columns tell whether a private one is among them.
+        result_data={"columns": res.columns},
         execution_ms=res.elapsed_ms,
     )
     db.add(query)
     await db.commit()
-    await db.refresh(query)
+    await stored_answers.forget_old_sql(db, user.id)
     return SQLQueryResponse(
         query_id=query.id,
         result_data={"columns": res.columns, "rows": res.rows, "truncated": res.truncated},

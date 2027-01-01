@@ -62,6 +62,24 @@ async def test_a_file_is_read_and_bad_ones_refused(client, shop, monkeypatch):
         assert res.status_code == 422 and res.json()["detail"]
 
 
+async def test_a_file_is_not_read_for_someone_elses_dataset(client, shop, db, monkeypatch):
+    from app.services.auth_service import create_user, get_user_default_workspace
+    from app.services.documents import reader
+
+    async def read(*args):
+        raise AssertionError("it was read")
+
+    monkeypatch.setattr(reader, "read_in_turn", read)
+    other = await create_user(db, name="B", email="b@example.com", password="testpassword123")
+    shop.workspace_id = (await get_user_default_workspace(db, other.id)).id
+    await db.commit()
+    for dataset_id in (shop.id, uuid.uuid4()):
+        res = await client.post(
+            "/api/documents/file", files={"file": ("a.txt", b"Revenue was 5,000.")}, data={"dataset_id": str(dataset_id)}
+        )
+        assert res.status_code == 404
+
+
 async def test_a_second_click_and_a_pile_of_checks(client, shop, monkeypatch):
     started = []
 

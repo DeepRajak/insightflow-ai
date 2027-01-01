@@ -15,6 +15,9 @@ from app.config import settings
 _LOOKUP_SECONDS = 10
 _MOST_ADDRESSES = 4  # tried one after the other when a host has several
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")  # carries an IPv4 address in its last 32 bits
+# All public IPv6 addresses are in here. What is outside can still lead inside a network and does not count
+# as private for Python: fec0::/10, the local range of old, and ::10.0.0.1, which is 10.0.0.1 in other words.
+_PUBLIC_V6 = ipaddress.ip_network("2000::/3")
 
 
 class BlockedHost(ValueError):
@@ -48,6 +51,8 @@ def _is_public(text: str) -> bool:
         address = address.ipv4_mapped or address
         if address.version == 6 and address in _NAT64:
             address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+        if address.version == 6 and address not in _PUBLIC_V6:
+            return False
     return address.is_global and not address.is_multicast
 
 

@@ -94,9 +94,10 @@ async def test_an_investigation_is_printed_whole(client, finding, pages):
     clean = sum(c["status"] == "pass" for c in result["checks"])
     assert f"{clean} of {len(result['checks'])} came back clean" in page
     assert "Would another analyst agree?" in page and f"{result['alternatives']['total']} point the same way" in page
-    for e in result["evidence"]:
+    shown = [e for e in result["evidence"] if e["used"]]
+    for e in shown:
         assert f'id="{e["id"]}"' in page  # and every link to a receipt has somewhere to go
-    assert page.count("<pre>") == len(result["evidence"])
+    assert page.count("<pre>") == len(shown)
     assert 'class="bar changed"' in page and '<tr class="changed">' in page
 
 

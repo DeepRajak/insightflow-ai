@@ -6,11 +6,12 @@ import { emailProblem, focusField, FormError, PasswordField, readForm, SubmitBut
 import { GoogleSignIn } from '@/components/shared/google-sign-in'
 import { WakingNotice } from '@/components/shared/waking'
 import { api } from '@/lib/api'
-import { AuthPage, TextLink, useNext } from '../auth-page'
+import { AuthPage, TextLink, useDemoEnded, useNext } from '../auth-page'
 import { useSignIn, useSkipWhenSignedIn } from '../use-sign-in'
 
 export function LoginForm() {
-  useSkipWhenSignedIn()
+  useSkipWhenSignedIn('stay')
+  const demoEnded = useDemoEnded()
   const next = useNext()
   const { signIn, pending, clear, formProblem, waiting, google } = useSignIn()
   const [errors, setErrors] = useState<{ email?: string | null; password?: string | null }>({})
@@ -37,7 +38,11 @@ export function LoginForm() {
   return (
     <AuthPage
       title="Sign in"
-      intro="Your datasets, your rules and the queries behind every answer are where you left them."
+      intro={
+        demoEnded
+          ? 'Your demo has ended and its data is deleted. You can open a new one below, or sign in to your account.'
+          : 'Your datasets, your rules and the queries behind every answer are where you left them.'
+      }
       corner={{ href: `/register${next}`, label: 'Create account' }}
       figure={{ step: 1, headline: 'Welcome back.', caption: 'A sample shop, in the week its revenue fell.' }}
     >

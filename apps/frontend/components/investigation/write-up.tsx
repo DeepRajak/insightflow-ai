@@ -8,7 +8,7 @@ import { SeriesFigure, hasFigure } from '@/components/brief/series-figure'
 import { ContributionChart } from '@/components/investigation/contribution-chart'
 import { EvidenceList } from '@/components/investigation/evidence-list'
 import { OtherWays } from '@/components/investigation/other-ways'
-import { VERDICT, VerdictStamp } from '@/components/investigation/verdict'
+import { stampRecord, VERDICT, VerdictStamp } from '@/components/investigation/verdict'
 import { otherWays, type Ways } from '@/components/investigation/ways'
 import { usePrefersReducedMotion } from '@/components/motion/use-prefers-reduced-motion'
 import { action } from '@/components/shared/action'
@@ -45,6 +45,7 @@ export function WriteUp({ result, byline, actions, ending, receipts, datasetId, 
   const article = useRef<HTMLElement>(null)
   const fmt = (v: number | null, signed = false) => formatMeasure(v, scope.format, scope.currency, { signed })
 
+  const record = stampRecord(result.verdict)
   const { alternatives } = result
   const found = useMemo(() => (alternatives ? otherWays(alternatives) : null), [alternatives])
   // With one other way left there is little to compare, so the check is left out, as the server does.
@@ -107,7 +108,10 @@ export function WriteUp({ result, byline, actions, ending, receipts, datasetId, 
               <div className="animate-in fade-in-0 zoom-in-150 spin-in-6 delay-500 duration-300 fill-mode-backwards motion-reduce:animate-none">
                 <VerdictStamp verdict={result.verdict} large />
               </div>
-              <p className="max-w-xs text-sm leading-relaxed text-ink-mute">{VERDICT[result.verdict].meaning}</p>
+              <p className="max-w-xs text-sm leading-relaxed text-ink-mute">
+                {VERDICT[result.verdict].meaning}
+                {record && <> {record} <a href="/accuracy" className="underline decoration-ink/40 underline-offset-4 hover:text-ink">See the test</a></>}
+              </p>
             </div>
             {checks.length > 0 && (
               <a href="#checks" className={action('quiet', 'mt-5')}>{passed} of {checks.length} checks came back clean</a>

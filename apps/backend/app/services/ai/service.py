@@ -25,7 +25,7 @@ from app.models.dataset import Dataset
 from app.models.query import Query
 from app.models.user import User
 from app.schemas.query import AIQueryResponse, AskedQuestion
-from app.services import metrics_service, privacy, query_service
+from app.services import metrics_service, privacy, query_service, stored_answers
 from app.services.ai import answer_cache, budget, periods, prompts, wording
 from app.services.ai.base import AIBusy
 from app.services.ai.belongs import check_sentences
@@ -446,11 +446,12 @@ async def run_ai_query(
     # A follow-up such as "and by region?" means something different every time.
     if not trusted and not in_conversation:
         recent = await answer_cache.find_recent(db, dataset, question, definitions)
-        if recent:
+        if recent and "rows" in (recent.result_data or {}):  # see stored_answers.py
             recent = await _worded(db, dataset, recent)
-            return response_for(await _as_asked_by(db, user, recent), cache_hit=True)
+            return response_for(await _as_asked_by(db, user, recent, dataset.workspace_id), cache_hit=True)
 
     budget.charge_to(dataset.workspace_id)
+    await db.commit()  # a checked answer goes straight to the query and the wording, so hand the connection back here
     await _load_first(dataset)
     meta: dict[str, Any]
     if trusted and trusted.generated_sql:
@@ -548,10 +549,11 @@ async def run_ai_query(
     )
     db.add(query)
     await db.commit()
+    await stored_answers.forget_old_rows(db, dataset.workspace_id)
     return response_for(query)
 
 
-async def _as_asked_by(db: AsyncSession, user: User, q: Query) -> Query:
+async def _as_asked_by(db: AsyncSession, user: User, q: Query, workspace_id: uuid.UUID) -> Query:
     """A reused answer, kept among this person's own questions as well."""
     if q.user_id == user.id:
         return q
@@ -562,6 +564,7 @@ async def _as_asked_by(db: AsyncSession, user: User, q: Query) -> Query:
     )
     db.add(mine)
     await db.commit()
+    await stored_answers.forget_old_rows(db, workspace_id)
     return mine
 
 
@@ -574,14 +577,20 @@ async def _worded(db: AsyncSession, dataset: Dataset, q: Query) -> Query:
     if (q.evidence or {}).get("wording") != "pending":
         return q
     lock = _writing.setdefault(q.id, asyncio.Lock())
+    await db.commit()  # not one connection for everyone who waits here
     async with lock:
         await db.refresh(q)
         receipt = dict(q.evidence or {})
         if receipt.pop("wording", None) != "pending":
             return q
+        if "rows" not in (q.result_data or {}):  # an old answer: the plain sentence is the final one
+            q.evidence = receipt
+            await db.commit()
+            return q
         budget.charge_to(dataset.workspace_id)
         stored = _as_asked(q.result_data)
         sql = _OUR_LIMIT.sub("", q.generated_sql or "")
+        await db.commit()  # hand the connection back while the model thinks
         words = await _by_model(
             dataset, question=q.input_text or "", sql=sql, config=q.chart_config or {},
             result=QueryResult(stored["columns"], stored["rows"], q.execution_ms or 0, stored["truncated"]),
@@ -608,7 +617,7 @@ async def my_questions(db: AsyncSession, user: User, dataset: Dataset) -> list[A
     asked = await answer_cache.asked_by(db, user.id, dataset.id)
     small = [q.id for q in asked if ((q.evidence or {}).get("rows_returned") or 0) <= _SMALL]
     rows = await db.execute(select(Query.id, Query.result_data).where(Query.id.in_(small)))
-    results = {id_: _as_asked(stored) for id_, stored in rows}
+    results = {id_: _as_asked(stored) for id_, stored in rows if "rows" in (stored or {})}
     left_out = {"columns": [], "rows": [], "left_out": True}
     return [
         AskedQuestion(

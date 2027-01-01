@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_db
@@ -21,6 +21,7 @@ from app.services.auth_service import get_user_default_workspace
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
 PREFIX = "ifk_"
+MOST_KEYS = 10  # working at the same time, for one person
 
 
 def _generate_key() -> tuple[str, str, str]:
@@ -50,7 +51,14 @@ async def create_key(
     access: Access = Depends(get_access),
     db: AsyncSession = Depends(get_db),
 ):
+    # A password change takes the same lock, so either this sees it below, or it ends the key made here.
+    await db.execute(select(User.id).where(User.id == access.user.id).with_for_update())
     await look_again(db, access)
+    working = await db.scalar(
+        select(func.count(ApiKey.id)).where(ApiKey.user_id == access.user.id, ApiKey.revoked_at.is_(None))
+    )
+    if working and working >= MOST_KEYS:
+        raise HTTPException(409, f"You have {working} keys, and {MOST_KEYS} is the most. Revoke one you no longer use first.")
     plaintext, digest, prefix = _generate_key()
     key = ApiKey(
         user_id=access.user.id,

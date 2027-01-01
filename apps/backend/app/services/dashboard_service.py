@@ -17,6 +17,7 @@ from collections import OrderedDict
 from collections.abc import Collection, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from weakref import WeakValueDictionary
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,8 +37,8 @@ MAX_WIDGETS = 60
 MAX_TITLE = 200
 MAX_CONFIG = 12_000
 
-# One refresh at a time, however many people have a page open.
-_refreshing = asyncio.Lock()
+# One refresh at a time for a dataset, however many people have a page open. Other datasets do not wait for it.
+_refreshing: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
 # A dataset that could not be loaded is left alone for a while, or every visit would try again.
 _RETRY_AFTER_S = 600
 _resting: dict[uuid.UUID, float] = {}
@@ -378,13 +379,19 @@ def close_link(d: Dashboard) -> None:
 
 
 def _needs_refresh(q: Any, ds: Any) -> bool:
-    """The dataset was loaded after this answer, and its SQL has not been tried on that load."""
+    """The dataset was loaded after this answer, or no rows were kept, and its SQL has not been tried on that load."""
     if not q.generated_sql or not ds.last_refreshed or ds.eda_status != "done":
         return False
     if _resting.get(ds.id, 0) > time.monotonic():
         return False
     loaded = _aware(ds.last_refreshed)
-    return _data_time(q, loaded) < loaded and _tried(q) != loaded.isoformat()
+    return (not _has_rows(q) or _data_time(q, loaded) < loaded) and _tried(q) != loaded.isoformat()
+
+
+def _has_rows(q: Any) -> bool:
+    """A query typed by hand is stored without them, and an old answer loses them, see stored_answers.py."""
+    stored = q.result_data or {}
+    return "rows" in stored or "rows" in (stored.get("current") or {})
 
 
 def _tried(q: Any) -> str | None:
@@ -399,38 +406,53 @@ def _data_time(q: Any, loaded: datetime | None) -> datetime:
     return loaded if loaded and loaded <= asked else asked
 
 
+def _is_refreshing(dataset_id: uuid.UUID) -> bool:
+    lock = _refreshing.get(dataset_id)
+    return lock is not None and lock.locked()
+
+
 async def _refresh(db: AsyncSession, query_ids: list[uuid.UUID]) -> None:
     """Run saved queries on the newest load, and keep the results for the next view."""
-    async with _refreshing:
-        for query_id in query_ids:
-            q = await db.get(Query, query_id, populate_existing=True)
-            ds = await db.get(Dataset, q.dataset_id, populate_existing=True) if q else None
-            if not q or not ds:
-                continue
-            original = q.result_data or {}
-            # Someone else may have done it while this one waited.
-            if ds.eda_status != "done" or _tried(q) == _iso(ds.last_refreshed) or _resting.get(ds.id, 0) > time.monotonic():
-                continue
-            sql = q.generated_sql or ""
-            await db.commit()  # hand the connection back while the query runs
-            current = dict(original.get("current") or {})
-            try:
-                res = await query_service.run_untrusted_sql(ds, sql)
-            except Exception as exc:
-                if not isinstance(exc, query_service.QueryError) or isinstance(exc, query_service.DataUnavailable):
-                    logger.warning("Could not load %s to refresh its charts: %s", ds.id, exc)
-                    _resting[ds.id] = time.monotonic() + _RETRY_AFTER_S
-                    continue
-                # The last good result stays, with its own date.
-                logger.info("Saved chart %s no longer runs on %s: %s", query_id, ds.id, str(exc)[:200])
-            else:
-                until = (await data_dates(db, [ds.id], ds.workspace_id)).get(ds.id)
-                current = {
-                    **res.to_store(), "as_of": until, "covers": await _days_behind(ds, sql),
-                }
-            loaded = _iso(ds.last_refreshed)  # running it can load the data first
-            q.result_data = {**original, "current": {**current, "tried": loaded}}
-            await db.commit()
+    for query_id in query_ids:
+        dataset_id = await db.scalar(select(Query.dataset_id).where(Query.id == query_id))
+        await db.commit()  # hand the connection back while this one waits
+        if dataset_id:
+            async with _refreshing.setdefault(dataset_id, asyncio.Lock()):
+                await _refresh_one(db, query_id)
+
+
+async def _refresh_one(db: AsyncSession, query_id: uuid.UUID) -> None:
+    q = await db.get(Query, query_id, populate_existing=True)
+    ds = await db.get(Dataset, q.dataset_id, populate_existing=True) if q else None
+    if not q or not ds:
+        return
+    original = q.result_data or {}
+    # Someone else may have done it while this one waited.
+    if ds.eda_status != "done" or _tried(q) == _iso(ds.last_refreshed) or _resting.get(ds.id, 0) > time.monotonic():
+        return
+    sql = q.generated_sql or ""
+    await db.commit()  # hand the connection back while the query runs
+    current = dict(original.get("current") or {})
+    try:
+        res = await query_service.run_untrusted_sql(ds, sql)
+    except query_service.Busy:
+        return  # the next view tries again
+    except Exception as exc:
+        if not isinstance(exc, query_service.QueryError) or isinstance(exc, query_service.DataUnavailable):
+            logger.warning("Could not load %s to refresh its charts: %s", ds.id, exc)
+            _resting[ds.id] = time.monotonic() + _RETRY_AFTER_S
+            return
+        # The last good result stays, with its own date.
+        logger.info("Saved chart %s no longer runs on %s: %s", query_id, ds.id, str(exc)[:200])
+    else:
+        until = (await data_dates(db, [ds.id], ds.workspace_id)).get(ds.id)
+        await db.commit()
+        current = {
+            **res.to_store(), "as_of": until, "covers": await _days_behind(ds, sql),
+        }
+    loaded = _iso(ds.last_refreshed)  # running it can load the data first
+    q.result_data = {**original, "current": {**current, "tried": loaded}}
+    await db.commit()
 
 
 async def _days_behind(ds: Dataset, sql: str) -> list[str] | None:
@@ -468,7 +490,7 @@ def _shown(q: Any, loaded: datetime | None, until: str | None) -> dict[str, Any]
     if "rows" not in current:
         then = _data_time(q, loaded)
         return {
-            "chart_config": config, "result_data": stored or None, "ai_insight": q.ai_insight,
+            "chart_config": config, "result_data": stored if "rows" in stored else None, "ai_insight": q.ai_insight,
             "as_of": until if loaded and then >= loaded else then.isoformat(),
             "covers": [q.covers["first"], q.covers["last"]] if q.covers else None,
         }
@@ -517,7 +539,7 @@ async def _charts(
     loads = await sources()
     old = [q.id for q in answers if _needs_refresh(q, loads[q.dataset_id])]
     # Visitors do not queue: while one refresh runs, the rest see the last result and its date.
-    if old and not (public and _refreshing.locked()):
+    if old and not (public and any(_is_refreshing(q.dataset_id) for q in answers if q.id in old)):
         await _refresh(db, old)
         redone = {q.id: q for q in await _answers(db, old, workspace_id)}
         answers = [redone.get(q.id, q) for q in answers]
